@@ -162,17 +162,23 @@ async function requestStructuredAnalysis({
   maxTokens = 8000,
   timeoutMs,
   images = null,
+  // { marca, sesion } (./cache.js): las instrucciones van en un bloque marcado
+  // y el pedido lleva session_id. null: el pedido de siempre.
+  cache = null,
 }) {
   const model = (modelOverride || '').trim() || getAnalysisModel('openrouter');
   // Con imágenes (./imagenes.js), el mensaje de usuario es una lista: el
   // texto y cada imagen como data URL (nunca un link de afuera).
   const userContent = contenidoOpenRouter(userPrompt, images);
+  const systemContent = cache ? [{ type: 'text', text: system, cache_control: { ...cache.marca } }] : system;
+  const sesion = cache ? { session_id: cache.sesion } : {};
 
   const schemaBody = {
     model,
+    ...sesion,
     max_tokens: maxTokens,
     messages: [
-      { role: 'system', content: system },
+      { role: 'system', content: systemContent },
       { role: 'user', content: userContent },
     ],
     response_format: {
@@ -187,9 +193,10 @@ async function requestStructuredAnalysis({
 
   const jsonObjectBody = {
     model,
+    ...sesion,
     max_tokens: maxTokens,
     messages: [
-      { role: 'system', content: system },
+      { role: 'system', content: systemContent },
       { role: 'user', content: userContent },
     ],
     response_format: { type: 'json_object' },

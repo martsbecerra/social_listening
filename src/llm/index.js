@@ -15,6 +15,7 @@ const { getLlmProvider, getAnalysisModel } = require('./providerConfig');
 const anthropic = require('./anthropicProvider');
 const openrouter = require('./openrouterProvider');
 const { finalizeLlmUsage } = require('./estimateCost');
+const { cacheDelPedido } = require('./cache');
 
 /** @returns {typeof anthropic} */
 function providerModule(provider) {
@@ -34,9 +35,13 @@ async function requestStructuredAnalysis({
   // [{ mediaType, data (base64) }]: van en el mensaje de usuario (ver
   // ./imagenes.js). Hoy, solo la portada que usa el clasificador de respaldo.
   images = null,
+  // true: las instrucciones se repiten enseguida y conviene guardarlas (ver
+  // ./cache.js). Sin esto el pedido es el de siempre.
+  cache = false,
 }) {
   const provider = providerOverride || getLlmProvider();
   const ctx = { provider, model: modelOverride || getAnalysisModel(provider) };
+  const conCache = cacheDelPedido({ system, model: ctx.model, cache });
   let result;
   try {
     result = await providerModule(provider).requestStructuredAnalysis({
@@ -49,6 +54,7 @@ async function requestStructuredAnalysis({
       maxTokens,
       timeoutMs,
       images,
+      cache: conCache,
     });
   } catch (err) {
     // Lo gastado en los intentos fallidos (ver ./errors.js), con su costo.
