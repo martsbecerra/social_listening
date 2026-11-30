@@ -32,6 +32,7 @@ const { resolveSessionConfig, describeSessionConfig } = require('./src/auth/sess
 const { resolveBackfillMax } = require('./src/backfillConfig');
 const { resolveRateLimitConfig, describeRateLimitConfig } = require('./src/rateLimits');
 const { resolveFotoConfig, describeFotoConfig } = require('./src/clasificadorFoto');
+const { resolveCacheConfig, describeCacheConfig } = require('./src/llm/cache');
 try {
   resolveIgActor();
   resolveRefreshMode();
@@ -43,6 +44,7 @@ try {
   resolveBackfillMax();
   resolveRateLimitConfig();
   resolveFotoConfig();
+  resolveCacheConfig();
 } catch (err) {
   abortarArranque([err.message]);
 }
@@ -727,7 +729,8 @@ const server = app.listen(PORT, () => {
   console.log(`   Sesión (SESSION_IDLE_MIN, SESSION_MAX_HOURS): ${describeSessionConfig(resolveSessionConfig())}`);
   console.log(`   Backfill de la clasificación: hasta BACKFILL_MAX=${resolveBackfillMax()} posteos por invocación, uno a la vez`);
   console.log(`   Límite de pedidos (RATE_LIMIT_*): ${describeRateLimitConfig(resolveRateLimitConfig())}`);
-  console.log(`   Foto de respaldo del clasificador (CLASIFICAR_CON_FOTO, CLASIFICADOR_FOTO_MAX): ${describeFotoConfig(resolveFotoConfig())}\n`);
+  console.log(`   Foto de respaldo del clasificador (CLASIFICAR_CON_FOTO, CLASIFICADOR_FOTO_MAX): ${describeFotoConfig(resolveFotoConfig())}`);
+  console.log(`   Caché de las instrucciones del modelo (LLM_PROMPT_CACHE): ${describeCacheConfig(resolveCacheConfig())}\n`);
   // Windows: que la máquina no se suspenda mientras la app corre (ver
   // src/keepAwake.js). Nunca tira; en otros sistemas no hace nada.
   startKeepAwake();
