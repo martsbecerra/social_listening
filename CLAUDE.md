@@ -420,6 +420,52 @@ su marca.
   no cambia nada. Así se asientan las once de las corridas #55 y #56 del
   piloto (US$ 1,5775), cuando el dueño lo decida.
 
+## Costo del modelo: caché y registro (noviembre 2026)
+
+Rama `costo-modelo`. Tests: `llmCache`, `llmUsage` y `llmRegistro` (todos
+`test/<nombre>.test.js`), y `gastos`.
+
+- **Caché de las instrucciones** (`src/llm/cache.js`, puro).
+  `requestStructuredAnalysis({ cache: true })` marca el system prompt
+  (`cache_control`, 5 minutos) y, en OpenRouter, manda un `session_id` fijo
+  (un hash de las instrucciones y el modelo, opaco): sin él, cada publicación
+  le parece una conversación distinta y la reparte entre proveedores, cada uno
+  con su caché. Lo piden el clasificador (siempre) y las tandas de un análisis
+  con dos o más (`analyzeComments.js`); la síntesis, una tanda sola, X,
+  `requestText` y el reproceso geográfico, no, y su pedido queda idéntico al
+  de siempre (lo fija el test). Va solo con un Claude, por encima del mínimo
+  del modelo (`minimoDeTokens`) y con `LLM_PROMPT_CACHE` distinto de 0
+  (validada al arrancar). Una llamada única con caché sale más cara: no
+  activarlo donde las instrucciones no se repiten en 5 minutos.
+- **Regla: las instrucciones de una llamada con caché no llevan nada propio de
+  la publicación ni del momento.** Lo que cambia va en el mensaje de usuario.
+  Una fecha en el system prompt anula el ahorro sin que falle nada: lo avisan
+  el test y, en un ciclo con tres o más clasificaciones marcadas y nada leído,
+  la línea `[costo] AVISO` (`apifyCost.cacheWarning`).
+- **Uso** (`src/llm/usage.js`): `inputTokens` es SIEMPRE toda la entrada (en
+  Anthropic se le suma lo de caché, que viene aparte); `cacheReadTokens`,
+  `cacheWriteTokens` y `reasoningTokens` están solo si el proveedor los
+  informó. `estimateCost.js` cobra cada parte a su precio; su tabla
+  (30/11/2026) se usa solo con `LLM_PROVIDER=anthropic`.
+- **Registro** (`src/llmRegistro.js`, tabla `llm_calls`): una fila por llamada
+  que pasa por `src/llm/index.js`, también las fallidas. La corrida, la fase
+  (`clasificacion` | `backfill` | `reclasificacion` | `analisis`…) y el
+  análisis salen del contexto (`usageContext`): quien llame al modelo desde un
+  lugar nuevo tiene que envolverlo con su fase. `error` es un código corto,
+  nunca el texto. Nunca tira. **`src/llm` no carga la base**: `db.js` se anota
+  al cargarse (`setEscritor`); no hacer `require('../db')` desde `src/llm`.
+  `search_seen.llm_usd` es el costo de la ÚLTIMA decisión de cada publicación;
+  el de cada intento está acá (la reclasificación del 25/11 pisó cuatro:
+  US$ 0,056 que solo aparecían en OpenRouter).
+- `db.sumLlmCallsByRun` (solo fase `clasificacion`) alimenta la línea de costo
+  del ciclo ("· N % de la entrada leída de caché"); `npm run gastos` suma la
+  tabla 5, por corrida y por uso.
+- **Lo medido** (30/11/2026, 30 publicaciones): US$ 0,0144 sin caché y 0,0033
+  con caché (la que lo escribe, 0,0195); 6.236 tokens leídos de unos 6.550 (el
+  schema incluido); ninguna decisión distinta. En el análisis ahorra un
+  10 % de la tanda que lo lee (con dos, un 3 % entre las dos): casi todo es
+  salida.
+
 ## Ciclo de monitoreo: progreso real
 
 `src/monitoringProgress.js` guarda en memoria la fase del ciclo en curso
