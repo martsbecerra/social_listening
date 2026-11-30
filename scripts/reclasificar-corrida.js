@@ -224,6 +224,7 @@ async function reclasificar({ corrida, tope, concurrencia, fotos, out = console.
   const postImages = require('../src/postImages');
   const clasificadorFoto = require('../src/clasificadorFoto');
   const { getPlatform } = require('../src/platforms');
+  const { runWithContext } = require('../src/usageContext');
   const platform = getPlatform(PLATAFORMA);
 
   // La ventana de la corrida, de monitoring_runs.
@@ -265,10 +266,12 @@ async function reclasificar({ corrida, tope, concurrencia, fotos, out = console.
       return;
     }
     let gasto = 0;
-    const ev = await monitor.evaluateRelevance(
-      { id: f.id, account: f.account, url: f.url, caption: f.caption || '', hashtagsText: '', sourceType: 'search', sourceQuery: termino, imageUrl: f.imageSourceUrl || null },
-      keywords,
-      { platform, presupuestoFoto, onUsage: (u) => (gasto += Number(u && u.costUsd) || 0) }
+    const ev = await runWithContext({ phase: 'reclasificacion' }, () =>
+      monitor.evaluateRelevance(
+        { id: f.id, account: f.account, url: f.url, caption: f.caption || '', hashtagsText: '', sourceType: 'search', sourceQuery: termino, imageUrl: f.imageSourceUrl || null },
+        keywords,
+        { platform, presupuestoFoto, onUsage: (u) => (gasto += Number(u && u.costUsd) || 0) }
+      )
     );
     r.usd += gasto;
     if (ev.unclassified) {

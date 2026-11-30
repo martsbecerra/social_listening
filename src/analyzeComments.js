@@ -251,6 +251,9 @@ async function analizar({ url, post, comments, pasos = NO_PASOS, maxComentarios 
       schema: TANDA_JSON_SCHEMA,
       schemaName: 'tanda_instagram',
       maxTokens: BATCH_MAX_TOKENS,
+      // Solo con dos tandas o más: una sola paga la escritura del caché y no
+      // la lee nadie (por lo mismo, la síntesis va sin él).
+      cache: tandas.length > 1,
     });
     sumUsage(result.usage);
     const parsed = result.parsed || {};

@@ -2272,7 +2272,8 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
         const cost = Number(usage && usage.costUsd);
         if (usage && usage.costUsd != null && Number.isFinite(cost)) llmUsd = (llmUsd || 0) + cost;
       };
-      const evaluation = await evaluateRelevance(post, plainKeywords, { platform, onUsage, presupuestoFoto });
+      // La fase 'clasificacion' es la de llm_calls (src/llmRegistro.js).
+      const evaluation = await runWithContext({ phase: 'clasificacion' }, () => evaluateRelevance(post, plainKeywords, { platform, onUsage, presupuestoFoto }));
       progress.tick();
       if (evaluation.relevant) relevantNew += 1;
       else discardedNew += 1;
@@ -2421,7 +2422,7 @@ async function backfillClassification(platformId, { max = resolveBackfillMax() }
   }
   backfillEnCurso = true;
   try {
-    return await backfillSinCandado(platformId, max);
+    return await runWithContext({ phase: 'backfill' }, () => backfillSinCandado(platformId, max));
   } finally {
     backfillEnCurso = false;
   }
