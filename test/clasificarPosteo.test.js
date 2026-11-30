@@ -131,6 +131,9 @@ describe('clasificarPosteo: una sola llamada, con schema', { concurrency: false 
     // El razonamiento del modelo cuenta dentro del tope: con 300 se cortaban
     // las difíciles (noviembre 2026).
     assert.equal(req.maxTokens, 2000);
+    // Las instrucciones se guardan en el caché del proveedor (src/llm/cache.js):
+    // todo lo propio de la publicación va en el mensaje de usuario.
+    assert.equal(req.cache, true);
     assert.equal(req.schema.additionalProperties, false);
     assert.deepEqual(req.schema.required, ['relevant', 'title', 'sentiment', 'tema', 'motivo', 'necesitaImagen']);
     assert.equal(req.images, undefined, 'sin foto: el pedido no lleva imágenes');

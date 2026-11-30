@@ -41,13 +41,15 @@ function parseTextContent(message) {
   }
 }
 
-async function requestStructuredAnalysis({ system, userPrompt, schema, maxTokens = 8000, timeoutMs, images = null }) {
+async function requestStructuredAnalysis({ system, userPrompt, schema, maxTokens = 8000, timeoutMs, images = null, cache = null }) {
   const model = getAnalysisModel('anthropic');
 
   const requestParams = {
     model,
     max_tokens: maxTokens,
-    system,
+    // Con caché ({ marca, sesion }, ./cache.js), un bloque marcado; el
+    // session_id es solo de OpenRouter (acá hay un solo proveedor).
+    system: cache ? [{ type: 'text', text: system, cache_control: { ...cache.marca } }] : system,
     // Con imágenes (./imagenes.js), bloques: las imágenes y después el texto.
     messages: [{ role: 'user', content: contenidoAnthropic(userPrompt, images) }],
     output_config: {

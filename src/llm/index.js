@@ -9,12 +9,15 @@
 //     Instagram usa LLM_PROVIDER. X puede forzar provider/model (Grok).
 //   - requestText:               texto plano — subcategoría de reclamos
 //     (src/clasificarReclamo.js) e importador (src/importers/).
+// Cada llamada, también una fallida, queda en llm_calls (src/llmRegistro.js).
 // ==========================================================================
 
 const { getLlmProvider, getAnalysisModel } = require('./providerConfig');
 const anthropic = require('./anthropicProvider');
 const openrouter = require('./openrouterProvider');
 const { finalizeLlmUsage } = require('./estimateCost');
+const { cacheDelPedido } = require('./cache');
+const { registrarLlamada } = require('../llmRegistro');
 
 /** @returns {typeof anthropic} */
 function providerModule(provider) {
@@ -34,9 +37,15 @@ async function requestStructuredAnalysis({
   // [{ mediaType, data (base64) }]: van en el mensaje de usuario (ver
   // ./imagenes.js). Hoy, solo la portada que usa el clasificador de respaldo.
   images = null,
+  // true: las instrucciones se repiten enseguida y conviene guardarlas (ver
+  // ./cache.js). Sin esto el pedido es el de siempre.
+  cache = false,
 }) {
   const provider = providerOverride || getLlmProvider();
   const ctx = { provider, model: modelOverride || getAnalysisModel(provider) };
+  const conCache = cacheDelPedido({ system, model: ctx.model, cache });
+  const llamada = { uso: schemaName || 'analisis_instagram', ...ctx, conCache: Boolean(conCache), conImagen: Array.isArray(images) && images.length > 0 };
+  const inicio = Date.now();
   let result;
   try {
     result = await providerModule(provider).requestStructuredAnalysis({
@@ -49,13 +58,16 @@ async function requestStructuredAnalysis({
       maxTokens,
       timeoutMs,
       images,
+      cache: conCache,
     });
   } catch (err) {
     // Lo gastado en los intentos fallidos (ver ./errors.js), con su costo.
     if (err && typeof err === 'object' && err.tokenUsage) err.tokenUsage = finalizeLlmUsage(err.tokenUsage, ctx);
+    registrarLlamada({ ...llamada, usage: err && err.tokenUsage, duracionMs: Date.now() - inicio, error: err || new Error('desconocido') });
     throw err;
   }
   result.usage = finalizeLlmUsage(result.usage, ctx);
+  registrarLlamada({ ...llamada, usage: result.usage, intentos: result.attempts, duracionMs: Date.now() - inicio });
   return result;
 }
 
@@ -68,10 +80,19 @@ async function requestStructuredAnalysis({
  */
 async function requestText({ system, userPrompt, maxTokens, timeoutMs }) {
   const provider = getLlmProvider();
-  const result = await providerModule(provider).requestText({ system, userPrompt, maxTokens, timeoutMs });
+  const ctx = { provider, model: getAnalysisModel(provider) };
+  const inicio = Date.now();
+  let result;
+  try {
+    result = await providerModule(provider).requestText({ system, userPrompt, maxTokens, timeoutMs });
+  } catch (err) {
+    registrarLlamada({ uso: 'texto', ...ctx, usage: err && err.tokenUsage, duracionMs: Date.now() - inicio, error: err || new Error('desconocido') });
+    throw err;
+  }
   // Con el costo estimado, como requestStructuredAnalysis: si no, la
   // subcategoría de los reclamos sumaba tokens al análisis sin su costo.
-  if (result) result.usage = finalizeLlmUsage(result.usage, { provider, model: getAnalysisModel(provider) });
+  if (result) result.usage = finalizeLlmUsage(result.usage, ctx);
+  registrarLlamada({ uso: 'texto', ...ctx, usage: result && result.usage, duracionMs: Date.now() - inicio });
   return result;
 }
 

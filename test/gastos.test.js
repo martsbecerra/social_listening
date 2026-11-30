@@ -68,6 +68,22 @@ llamada(runManual, '2026-09-26T21:51:00.000Z', { phase: 'busqueda', queryType: '
   w.close();
 }
 
+// Las llamadas al modelo (llm_calls): dos de la corrida cron (una escribió el
+// caché y otra lo leyó), una fallida con lo que gastó, una del análisis (sin
+// corrida), una de un backfill y una anterior al período.
+const modelo = (at, extra) =>
+  db.insertLlmCall({
+    at, runId: null, analisisId: null, fase: 'clasificacion', uso: 'clasificacion_posteo', provider: 'openrouter', model: 'anthropic/claude-sonnet-5',
+    inputTokens: 6500, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, usd: 0.014, costSource: 'openrouter',
+    conCache: 1, conImagen: 0, intentos: 1, duracionMs: 2000, ok: 1, error: null, ...extra,
+  });
+modelo('2026-09-23T11:02:00.000Z', { runId: runVieja, usd: 9 });
+modelo('2026-09-25T23:06:00.000Z', { runId: runCron, cacheWriteTokens: 6200, usd: 0.0172 });
+modelo('2026-09-25T23:06:05.000Z', { runId: runCron, cacheReadTokens: 6200, usd: 0.0028 });
+modelo('2026-09-25T23:06:10.000Z', { runId: runCron, inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, usd: null, ok: 0, error: 'HTTP_503' });
+modelo('2026-09-26T10:00:00.000Z', { fase: 'analisis', analisisId: 4, uso: 'tanda_instagram', inputTokens: 9000, outputTokens: 11000, usd: 0.128 });
+modelo('2026-09-26T11:00:00.000Z', { fase: 'backfill', usd: 0.014 });
+
 // Lo que decidió el monitoreo sobre los resultados de esas búsquedas
 // (search_seen): uno que trajeron los dos términos y se descartó, uno solo
 // de "jorge macri" que se guardó, uno solo de "ciudad" sin texto, y uno
@@ -223,7 +239,7 @@ describe('scripts/gastos.js', { concurrency: false }, () => {
     assert.equal(r2.total.calls, 11, 'las 2 de la previa, 7 de la cron, 1 de la manual y la validación');
   });
 
-  test('render: cuatro tablas, ninguna línea pasa de 80 columnas, horas de Argentina y marcas', () => {
+  test('render: las tablas, ninguna línea pasa de 80 columnas, horas de Argentina y marcas', () => {
     const r = gastos.buildReport({ desdeIso: DESDE, now: NOW, porDefecto: true });
     const lines = gastos.render(r);
     for (const line of lines) {
@@ -266,6 +282,26 @@ describe('scripts/gastos.js', { concurrency: false }, () => {
     assert.match(vacio, /\(sin corridas en el período\)/);
     assert.match(vacio, /\(sin búsquedas en el período\)/);
     assert.match(vacio, /llamadas: 0 \(0 fallidas\) · resultados: 0/);
+  });
+
+  test('modelo: por corrida y por uso, con la parte de la entrada leída de caché; las fallidas cuentan', () => {
+    const r = gastos.buildReport({ desdeIso: DESDE, now: NOW });
+    const m = r.modelo;
+    assert.equal(m.hay, true);
+    assert.deepEqual(m.porCorrida.map((c) => [c.id, c.calls, c.failed, c.entrada, c.leidos, c.salida]), [[Number(runCron), 3, 1, 13000, 6200, 200]]);
+    near(m.porCorrida[0].usd, 0.02);
+    assert.deepEqual(m.porUso.map((u) => [u.uso, u.calls]), [['análisis: tandas', 1], ['clasificación', 3], ['backfill (clasificación)', 1]]);
+    assert.equal(m.total.calls, 5);
+    assert.equal(m.sinCorrida.calls, 2);
+    near(m.total.usd, 0.162);
+    const texto = gastos.render(r).join('\n');
+    assert.match(texto, /== 5\. Modelo \(clasificación, análisis y reclamos\)/);
+    assert.match(texto, new RegExp(`#${runCron}\\s+3\\s+13000\\s+48 %\\s+200\\s+0\\.020`));
+    assert.match(texto, /fuera de corridas\s+2\s+15500\s+0 %\s+11100\s+0\.142/);
+    assert.match(texto, /análisis: tandas\s+1\s+9000\s+0 %\s+11000\s+0\.128/);
+    assert.match(texto, /1 llamada falló \(lo gastado cuenta\)/);
+    const vacio = gastos.render(gastos.buildReport({ desdeIso: '2026-09-27T00:00:00.000Z', now: NOW })).join('\n');
+    assert.match(vacio, /\(sin llamadas al modelo en el período\)/);
   });
 
   test('rendimiento por término: nuevos, únicos, guardados, descartados y costo del modelo; un término con mayúsculas es el mismo', () => {
@@ -332,10 +368,10 @@ describe('scripts/gastos.js', { concurrency: false }, () => {
     for (const line of gastos.render(r)) if (!line.startsWith('Base:')) assert.ok(line.length <= gastos.ANCHO_MAX, line);
   });
 
-  test('como proceso aparte: imprime las cuatro tablas, --ayuda muestra el uso y un --desde inválido sale con 1', () => {
+  test('como proceso aparte: imprime las cinco tablas, --ayuda muestra el uso y un --desde inválido sale con 1', () => {
     const env = { ...process.env, MONITORING_DB_PATH: DB_PATH };
     const salida = execFileSync(process.execPath, [SCRIPT, '--desde', '2026-09-25 20:00'], { env, encoding: 'utf8' });
-    for (const titulo of ['== 1. Por corrida', '== 2. Por corrida y fase', '== 3. Por término de búsqueda', '== 4. Total del período']) {
+    for (const titulo of ['== 1. Por corrida', '== 2. Por corrida y fase', '== 3. Por término de búsqueda', '== 4. Total del período', '== 5. Modelo']) {
       assert.ok(salida.includes(titulo), titulo);
     }
     assert.ok(salida.includes(`#${runCron}~ `), 'la corrida cron del 25/09 20:00 entra (inicio == desde), marcada incompleta');

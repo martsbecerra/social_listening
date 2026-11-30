@@ -64,12 +64,12 @@ let sintesis;
 let subcategoria;
 const GASTO_CORTADA = { inputTokens: 4000, outputTokens: 16000, totalTokens: 20000, costUsd: 0.17 };
 function stubModelo() {
-  llm.requestStructuredAnalysis = async ({ schemaName, userPrompt }) => {
+  llm.requestStructuredAnalysis = async ({ schemaName, userPrompt, cache }) => {
     if (schemaName === 'tanda_instagram') {
       // "tanda 2 de 3" o, partida, "tanda 1.2 de 3".
       const etiqueta = /tanda ([\d.]+) de/.exec(userPrompt)[1];
       const numero = Number(etiqueta.split('.')[0]);
-      llamadas.push({ schemaName, numero, etiqueta, userPrompt, conTerminadas: [...terminadas] });
+      llamadas.push({ schemaName, numero, etiqueta, userPrompt, cache, conTerminadas: [...terminadas] });
       await new Promise((r) => setImmediate(r));
       if (cortadas.has(etiqueta)) throw Object.assign(new Error('la respuesta se cortó en el tope de salida'), { code: 'SALIDA_CORTADA', userMessage: 'cortada', tokenUsage: GASTO_CORTADA });
       if (tandaFalla === numero || (Array.isArray(tandaFalla) && tandaFalla.includes(numero))) throw errorDeTanda || new Error('se cayó la tanda');
@@ -109,7 +109,7 @@ function stubModelo() {
         usage: { inputTokens: 1000, outputTokens: 500, totalTokens: 1500, costUsd: 0.01 },
       };
     }
-    llamadas.push({ schemaName, userPrompt });
+    llamadas.push({ schemaName, userPrompt, cache });
     if (sintesis instanceof Error) throw sintesis;
     return { parsed: sintesis, usage: { inputTokens: 3000, outputTokens: 800, totalTokens: 3800, costUsd: 0.02 } };
   };
@@ -170,6 +170,23 @@ describe('tandas y temas', { concurrency: false }, () => {
     assert.ok(clas.some(([tipo, , d, extra]) => tipo === 'update' && d === `${B} de ${N}` && extra && extra.avance === 0.4));
     assert.match(clas[clas.length - 1][2], new RegExp(`^${N} de ${N} · 3 tandas · \\d+ s$`));
     assert.equal(r.tokenUsage.totalTokens, 3 * 1500 + 3800);
+  });
+
+  test('el caché de las instrucciones va en las tandas si hay dos o más; nunca en una sola ni en la síntesis', async () => {
+    await analyzeComments({ url: URL, post: POST, comments: comentarios(N) });
+    assert.deepEqual(llamadas.map((l) => [l.schemaName, l.cache === true]), [
+      ['tanda_instagram', true],
+      ['tanda_instagram', true],
+      ['tanda_instagram', true],
+      ['sintesis_instagram', false],
+    ]);
+    llamadas = [];
+    terminadas = new Set();
+    await analyzeComments({ url: URL, post: POST, comments: comentarios(B) });
+    assert.deepEqual(llamadas.map((l) => [l.schemaName, l.cache === true]), [
+      ['tanda_instagram', false],
+      ['sintesis_instagram', false],
+    ]);
   });
 
   test('dos tandas suman el mismo tema escrito distinto: queda uno solo, con los comentarios de las dos', async () => {

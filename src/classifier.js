@@ -298,6 +298,11 @@ async function clasificarPosteo(
         schemaName: SCHEMA_NAME,
         maxTokens: MAX_TOKENS,
         timeoutMs: TIMEOUT_MS,
+        // Las instrucciones son las mismas en todas: se guardan en el caché del
+        // proveedor (src/llm/cache.js). Lo que cambia va en el mensaje de
+        // usuario; meter en el system prompt algo propio de una publicación
+        // rompe el caché (lo fija test/llmCache.test.js).
+        cache: true,
         ...(imagen ? { images: [imagen] } : {}),
       });
       avisarUso(usage);

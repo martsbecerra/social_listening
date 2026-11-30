@@ -738,7 +738,7 @@ npm run gastos
 node scripts/gastos.js --desde "2026-09-25 08:00"
 ```
 
-Cuatro tablas, ninguna de más de 80 columnas para que no se corten:
+Cinco tablas, ninguna de más de 80 columnas para que no se corten:
 
 1. **Por corrida**: número, inicio y fin en hora de Argentina, duración,
    llamadas a Apify, resultados, USD estimado y USD real. `#N*` es una
@@ -758,7 +758,12 @@ Cuatro tablas, ninguna de más de 80 columnas para que no se corten:
    costó en Apify y en el modelo (el de un posteo que trajeron varios
    términos se reparte). Sirve para decidir si un término vale lo que
    cuesta. Con una base anterior a noviembre 2026 avisa que faltan datos.
-4. **Total del período**, con el desglose por fase.
+4. **Total del período** en Apify, con el desglose por fase.
+5. **Modelo**, desde noviembre 2026 (tabla `llm_calls`): por corrida y por
+   uso (clasificación, backfill, reclasificación, tandas y síntesis del
+   análisis, texto), las llamadas, los tokens de entrada, qué parte de ellos
+   se leyó de caché, los de salida y lo que costó. Las fallidas cuentan: se
+   cobran igual. Con una base sin la tabla lo dice y no tira.
 
 `--desde "AAAA-MM-DD HH:MM"` (hora de Argentina; también vale solo la
 fecha) fija el inicio del período, que termina ahora; sin la opción son las
@@ -2765,6 +2770,54 @@ Rama `clasificacion-foto-y-exclusiones`. Tests: `clasificarConFoto`,
   del modelo. Si se corta, se vuelve a correr y sigue con lo que falta.
 
 ---
+
+### Caché de las instrucciones y registro del modelo (noviembre 2026)
+
+Cada clasificación manda unos 6.300 tokens de instrucciones iguales y cambia
+solo la publicación: las instrucciones eran el 89 % de lo que costaba. Con la
+marca de caché (`cache_control`) el proveedor las guarda 5 minutos (cada
+lectura los renueva) y las cobra a un décimo.
+
+- **Cuándo va** (`src/llm/cache.js`): la pide quien llama (`cache: true`), y
+  solo si va a repetir las instrucciones enseguida: el clasificador y las
+  tandas de un análisis con dos o más. La síntesis, una tanda sola, X y los
+  reclamos no la llevan y su pedido es idéntico al de siempre: una llamada
+  única con caché saldría más cara (escribirlo cuesta un cuarto más). Va solo
+  con un modelo Claude y si las instrucciones superan el mínimo del modelo.
+- **`session_id`** (solo OpenRouter): reparte los pedidos entre varios
+  proveedores y el caché es de cada uno. Con un identificador fijo (un resumen
+  de las instrucciones y el modelo, sin datos de nadie) van todos al mismo; si
+  ese falla, OpenRouter pasa a otro.
+- **`LLM_PROMPT_CACHE`**: 1 (por defecto) o 0. Se valida al arrancar, y una
+  línea del arranque dice cómo quedó.
+- **Qué lo rompe**: poner en el system prompt algo propio de una publicación,
+  una fecha o un número al azar. Lo que cambia va en el mensaje de usuario;
+  lo fija `test/llmCache.test.js`.
+- **Lo medido** (30/11/2026, 30 publicaciones de la corrida #61, sin y con
+  caché, con `anthropic/claude-sonnet-5` por OpenRouter):
+
+  | | Sin caché | Con caché |
+  |---|---|---|
+  | Por publicación | US$ 0,0144 | US$ 0,0033 (77 % menos) |
+  | La primera de cada corrida | US$ 0,0144 | US$ 0,0195 (la que lo escribe) |
+  | Entrada leída de caché | 0 % | 95 % (6.236 de unos 6.550 tokens) |
+
+  El formato de la respuesta (el schema) entra en el caché. Las 30 decisiones
+  fueron iguales sin y con caché (relevancia, tono y tema); contra lo decidido
+  el 25/11, ninguna relevancia distinta. En el análisis ahorra poco (un 10 % de
+  la tanda que lo lee; con dos tandas, un 3 % entre las dos), porque casi todo
+  es salida.
+- **Registro** (`src/llmRegistro.js`, tabla `llm_calls`): una fila por
+  llamada, también las fallidas, con la corrida, la fase, el uso, el modelo,
+  los tokens (los leídos y escritos de caché y el razonamiento, aparte), el
+  costo, la duración y un código corto si falló. `search_seen.llm_usd` guarda
+  el costo de la última decisión de cada publicación (una reclasificación pisa
+  la anterior); acá queda cada intento. `npm run gastos` lo muestra.
+- La línea de costo del ciclo suma "N % de la entrada leída de caché", y si en
+  un ciclo con tres clasificaciones o más no se leyó nada, hay un aviso.
+- Los precios de Anthropic de `src/llm/estimateCost.js` (solo se usan con
+  `LLM_PROVIDER=anthropic`; OpenRouter informa lo que cobró) quedaron al día
+  el 30/11/2026.
 
 ## ⚠️ Nota sobre los nombres de campos de Apify
 

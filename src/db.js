@@ -840,6 +840,57 @@ for (const [col, type] of [['estado', 'TEXT'], ['max_items', 'INTEGER'], ['until
   if (!apifyCallsColumns.includes(col)) db.exec(`ALTER TABLE apify_calls ADD COLUMN ${col} ${type}`);
 }
 db.exec('CREATE INDEX IF NOT EXISTS idx_apify_calls_analisis_id ON apify_calls(analisis_id)');
+// Una fila por llamada al modelo (noviembre 2026, rama costo-modelo), también
+// las fallidas, que se cobran igual. La escribe src/llmRegistro.js (setEscritor,
+// al final de este archivo); la lee npm run gastos. run_id, analisis_id y fase
+// salen del contexto: clasificacion | backfill | reclasificacion | analisis…
+// uso: el schema del pedido (clasificacion_posteo, tanda_instagram,
+// sintesis_instagram…) o 'texto'. input_tokens es TODA la entrada; lo leído y
+// lo escrito de caché están adentro y también aparte. con_cache: el pedido
+// llevó la marca. Los tokens y el costo van en NULL si el proveedor no los
+// informó (una llamada que no llegó). search_seen.llm_usd guarda el costo de
+// la ÚLTIMA decisión de cada publicación; acá está cada intento.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS llm_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    run_id INTEGER,
+    analisis_id INTEGER,
+    fase TEXT NOT NULL,
+    uso TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    reasoning_tokens INTEGER,
+    usd REAL,
+    cost_source TEXT,
+    con_cache INTEGER NOT NULL DEFAULT 0,
+    con_imagen INTEGER NOT NULL DEFAULT 0,
+    intentos INTEGER,
+    duracion_ms INTEGER,
+    ok INTEGER NOT NULL DEFAULT 0,
+    error TEXT
+  )
+`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_llm_calls_at ON llm_calls(at)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_llm_calls_run_id ON llm_calls(run_id)');
+const insertLlmCallStmt = db.prepare(`
+  INSERT INTO llm_calls
+    (at, run_id, analisis_id, fase, uso, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+     reasoning_tokens, usd, cost_source, con_cache, con_imagen, intentos, duracion_ms, ok, error)
+  VALUES
+    (@at, @runId, @analisisId, @fase, @uso, @provider, @model, @inputTokens, @outputTokens, @cacheReadTokens, @cacheWriteTokens,
+     @reasoningTokens, @usd, @costSource, @conCache, @conImagen, @intentos, @duracionMs, @ok, @error)
+`);
+const sumLlmCallsByRunStmt = db.prepare(`
+  SELECT COUNT(*) AS n, SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS fallidas, SUM(usd) AS usd, SUM(input_tokens) AS entrada,
+         SUM(cache_read_tokens) AS leidos, SUM(cache_write_tokens) AS escritos,
+         SUM(CASE WHEN con_cache = 1 AND ok = 1 THEN 1 ELSE 0 END) AS conCache
+  FROM llm_calls WHERE run_id = ? AND fase = 'clasificacion'
+`);
 // Una fila por ciclo (cron o "Actualizar ahora"); los totales se completan
 // al terminar sumando las filas de apify_calls con ese run_id.
 db.exec(`
@@ -3087,6 +3138,25 @@ function sumSearchSeenByRun(runId) {
   return { n: Number(row.n) || 0, usd: row.usd == null ? null : Number(row.usd) };
 }
 
+/** Una fila de llm_calls (la arma src/llmRegistro.js). */
+function insertLlmCall(fila) {
+  insertLlmCallStmt.run(fila);
+}
+
+/**
+ * Lo que gastó el modelo clasificando en esa corrida: llamadas (conCache, las
+ * que llevaron la marca y salieron bien), tokens de entrada, leídos y escritos
+ * de caché, y el costo (null si ninguna lo informó).
+ * @returns {{ n: number, fallidas: number, usd: number|null, entrada: number, leidos: number, escritos: number, conCache: number }}
+ */
+function sumLlmCallsByRun(runId) {
+  const vacio = { n: 0, fallidas: 0, usd: null, entrada: 0, leidos: 0, escritos: 0, conCache: 0 };
+  if (runId == null) return vacio;
+  const row = sumLlmCallsByRunStmt.get(Number(runId));
+  const num = (v) => Number(v) || 0;
+  return { n: num(row.n), fallidas: num(row.fallidas), usd: row.usd == null ? null : Number(row.usd), entrada: num(row.entrada), leidos: num(row.leidos), escritos: num(row.escritos), conCache: num(row.conCache) };
+}
+
 /** Borra los vistos anteriores a olderThanIso. @returns {number} filas borradas */
 function purgeSearchSeen(olderThanIso) {
   return purgeSearchSeenStmt.run(olderThanIso).changes;
@@ -4031,6 +4101,10 @@ function sembrarCuentasExcluidas({ now = new Date() } = {}) {
 }
 sembrarCuentasExcluidas();
 
+// El registro de las llamadas al modelo se escribe acá (ver src/llmRegistro.js:
+// src/llm no carga la base).
+require('./llmRegistro').setEscritor(insertLlmCall);
+
 module.exports = {
   ping,
   normalizarCuentaExcluida,
@@ -4105,6 +4179,8 @@ module.exports = {
   markApifyCallLost,
   lastSearchCallsForTerm,
   sumSearchSeenByRun,
+  insertLlmCall,
+  sumLlmCallsByRun,
   listFailedCallsWithoutRun,
   hasApifyRun,
   settleApifyCall,
