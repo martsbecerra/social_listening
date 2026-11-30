@@ -648,7 +648,7 @@ function tablaModelo(r) {
   const m = r.modelo;
   const out = ['== 5. Modelo (clasificación, análisis y reclamos)'];
   if (!m.hay) {
-    out.push('  (base anterior a noviembre 2026: las llamadas al modelo no quedaban anotadas)');
+    out.push('  (esta base todavía no anota las llamadas al modelo: no tiene llm_calls)');
     return out;
   }
   if (m.total.calls === 0) {
