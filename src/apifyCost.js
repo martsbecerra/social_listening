@@ -541,14 +541,15 @@ function summarizeCosts({ days = 30, now = Date.now() } = {}) {
  * Apify; se concilia al cerrar el ciclo siguiente y ahí se corrige el usd
  * de monitoring_runs); el desglose entre paréntesis, en resultados por fase.
  * @param {{ id: number, calls: number, results: number, usd: number, porFase: Object<string, {results: number}> }} run
- * @param {{ esperando?: number, clasificaciones?: number, clasificacionesUsd?: number|null }} [extra]
+ * @param {{ esperando?: number, clasificaciones?: number, clasificacionesUsd?: number|null, modelo?: object|null }} [extra]
  *   esperando: búsquedas que quedaron en Apify (se levantan en el ciclo
  *   siguiente; su costo todavía no está en el total). clasificaciones: los
  *   resultados de búsqueda que evaluó el modelo en este ciclo, con su costo
- *   estimado (no es de Apify: va aparte). Sin nada que decir, la línea es
- *   la de siempre.
+ *   estimado (no es de Apify: va aparte). modelo: lo que anotó llm_calls de
+ *   esas clasificaciones (db.sumLlmCallsByRun), para el % leído de caché. Sin
+ *   nada que decir, la línea es la de siempre.
  */
-function formatCycleCostLine(run, { esperando = 0, clasificaciones = 0, clasificacionesUsd = null } = {}) {
+function formatCycleCostLine(run, { esperando = 0, clasificaciones = 0, clasificacionesUsd = null, modelo = null } = {}) {
   const resultsOf = (phase) => (run.porFase && run.porFase[phase] ? run.porFase[phase].results : 0);
   let line =
     `[costo] ciclo #${run.id}: ${run.calls} llamadas, ${run.results} resultados ≈ US$ ${Number(run.usd || 0).toFixed(2)} ` +
@@ -557,8 +558,31 @@ function formatCycleCostLine(run, { esperando = 0, clasificaciones = 0, clasific
   if (clasificaciones > 0) {
     line += ` · ${clasificaciones} ${clasificaciones === 1 ? 'clasificación' : 'clasificaciones'}`;
     if (clasificacionesUsd != null) line += ` ≈ US$ ${Number(clasificacionesUsd).toFixed(2)} (estimado, modelo)`;
+    const leido = porcentajeDeCache(modelo);
+    if (leido !== null) line += ` · ${leido} % de la entrada leída de caché`;
   }
   return line;
+}
+
+/** % de los tokens de entrada que se leyeron de caché; null sin llamadas con la marca o sin tokens. */
+function porcentajeDeCache(modelo) {
+  if (!modelo || !(modelo.conCache > 0) || !(modelo.entrada > 0)) return null;
+  return Math.round((modelo.leidos / modelo.entrada) * 100);
+}
+
+// Con una sola clasificación no hay nada que leer; con dos muy separadas, el
+// caché (5 minutos) pudo vencer. Desde tres, cero leído es que no anda.
+const CACHE_AVISO_MIN_LLAMADAS = 3;
+
+/**
+ * Aviso si las clasificaciones del ciclo llevaban la marca de caché y no se
+ * leyó nada: se están pagando las instrucciones enteras (y un cuarto más). Pasa
+ * si algo cambia las instrucciones entre dos publicaciones, o si el proveedor
+ * no respeta el session_id. null si no hay nada que avisar.
+ */
+function cacheWarning(modelo) {
+  if (!modelo || modelo.conCache < CACHE_AVISO_MIN_LLAMADAS || modelo.leidos > 0) return null;
+  return `[costo] AVISO: ${modelo.conCache} clasificaciones con la marca de caché y no se leyó nada: se pagan las instrucciones enteras (LLM_PROMPT_CACHE=0 lo apaga).`;
 }
 
 module.exports = {
@@ -589,4 +613,5 @@ module.exports = {
   listOrphanRuns,
   summarizeCosts,
   formatCycleCostLine,
+  cacheWarning,
 };

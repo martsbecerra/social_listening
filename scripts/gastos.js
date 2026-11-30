@@ -11,8 +11,11 @@
 //      término, cuántos se guardaron, cuántos descartó el clasificador y
 //      cuántos quedaron sin evaluar (sin texto), con lo que costó en Apify y
 //      en el modelo (desde noviembre 2026, search_seen anota todo eso);
-//   4. total del período.
-// Lee apify_calls y monitoring_runs en data/monitoring.db ABIERTA EN SOLO
+//   4. total del período en Apify;
+//   5. el modelo (llm_calls, desde noviembre 2026): por corrida y por uso,
+//      las llamadas, los tokens de entrada, qué parte se leyó de caché, los de
+//      salida y lo que costó.
+// Lee apify_calls, llm_calls y monitoring_runs en data/monitoring.db ABIERTA EN SOLO
 // LECTURA: se puede correr con la app andando, nunca escribe ni llama a
 // Apify. Período: desde --desde "AAAA-MM-DD HH:MM" (hora de Argentina)
 // hasta ahora; sin la opción, las últimas 24 horas. Ninguna tabla pasa de
@@ -298,6 +301,59 @@ function leerRendimiento(db, desdeIso) {
   return { porTermino, completo, total };
 }
 
+const nuevoModelo = () => ({ calls: 0, failed: 0, entrada: 0, leidos: 0, salida: 0, usd: 0, conCosto: 0 });
+
+function acumularModelo(a, row) {
+  a.calls += 1;
+  if (!row.ok) a.failed += 1;
+  a.entrada += Number(row.input_tokens) || 0;
+  a.leidos += Number(row.cache_read_tokens) || 0;
+  a.salida += Number(row.output_tokens) || 0;
+  if (row.usd != null) {
+    a.usd += Number(row.usd) || 0;
+    a.conCosto += 1;
+  }
+  return a;
+}
+
+// Cómo se llama cada uso de llm_calls (el schema del pedido, o 'texto').
+const USO_LABEL = {
+  clasificacion_posteo: 'clasificación',
+  tanda_instagram: 'análisis: tandas',
+  sintesis_instagram: 'análisis: síntesis',
+  ubicacion_reclamos: 'reproceso geográfico',
+  texto: 'texto (reclamos, importador)',
+};
+// Las fases que explican mejor que el uso de quién es el gasto.
+const FASE_MODELO_LABEL = { backfill: 'backfill', reclasificacion: 'reclasificación' };
+
+/**
+ * Lo que gastó el modelo en el período (llm_calls, por `at`): por corrida,
+ * por uso y en total. `hay` es false con una base anterior a la tabla.
+ * @returns {{ hay: boolean, porCorrida: object[], porUso: object[], total: object, sinCorrida: object }}
+ */
+function leerModelo(db, desdeIso) {
+  const total = nuevoModelo();
+  const sinCorrida = nuevoModelo();
+  if (columnasDe(db, 'llm_calls').length === 0) return { hay: false, porCorrida: [], porUso: [], total, sinCorrida };
+  const porCorrida = new Map();
+  const porUso = new Map();
+  const filas = db.prepare('SELECT run_id, fase, uso, input_tokens, output_tokens, cache_read_tokens, usd, ok FROM llm_calls WHERE at >= ? ORDER BY id').all(desdeIso);
+  for (const row of filas) {
+    acumularModelo(total, row);
+    if (row.run_id == null) acumularModelo(sinCorrida, row);
+    else {
+      if (!porCorrida.has(row.run_id)) porCorrida.set(row.run_id, { id: Number(row.run_id), ...nuevoModelo() });
+      acumularModelo(porCorrida.get(row.run_id), row);
+    }
+    const uso = USO_LABEL[row.uso] || row.uso;
+    const nombre = FASE_MODELO_LABEL[row.fase] ? `${FASE_MODELO_LABEL[row.fase]} (${uso})` : uso;
+    if (!porUso.has(nombre)) porUso.set(nombre, { uso: nombre, ...nuevoModelo() });
+    acumularModelo(porUso.get(nombre), row);
+  }
+  return { hay: true, porCorrida: [...porCorrida.values()].sort((a, b) => a.id - b.id), porUso: [...porUso.values()].sort((a, b) => b.usd - a.usd || a.uso.localeCompare(b.uso)), total, sinCorrida };
+}
+
 /**
  * Las corridas incompletas entre las del reporte: alguna fuente falló, quedó
  * esperando en Apify, llenó su tope… (src/runStatus.js, la misma regla que
@@ -424,6 +480,7 @@ function buildReport({ dbPath = process.env.MONITORING_DB_PATH || DEFAULT_DB_PAT
         .map((t) => ({ ...cerrar(t), ...(rendimiento.porTermino.get(t.clave) || sinRendimiento) }))
         .sort((a, b) => b.usdEst - a.usdEst || b.calls - a.calls || b.nuevos - a.nuevos || a.termino.localeCompare(b.termino)),
       rendimiento: { completo: rendimiento.completo, total: rendimiento.total },
+      modelo: leerModelo(db, desdeIso),
       total: { ...cerrar(total), porFase: cerrarPorFase(total.porFase) },
       fueraDeCorridas: cerrar(fueraDeCorridas),
       deCorridasPrevias: cerrar(deCorridasPrevias),
@@ -573,7 +630,7 @@ function tablaTerminos(r) {
 
 function tablaTotal(r) {
   const t = r.total;
-  const out = ['== 4. Total del período'];
+  const out = ['== 4. Total del período (Apify)'];
   const cron = r.corridas.filter((c) => c.trigger === 'cron').length;
   const posteos = r.corridas.reduce((s, c) => s + c.newPosts, 0);
   out.push(`  corridas: ${r.corridas.length} (${cron} cron, ${r.corridas.length - cron} manuales) · posteos nuevos: ${posteos}`);
@@ -584,6 +641,38 @@ function tablaTotal(r) {
   if (f.calls > 0) out.push(`  fuera de corridas: ${f.calls} llamadas (${f.fases.join(', ')}) ≈ ${usd(f.usdEst)} USD est.`);
   const p = r.deCorridasPrevias;
   if (p.calls > 0) out.push(`  de corridas iniciadas antes del período: ${p.calls} llamadas ≈ ${usd(p.usdEst)} USD est.`);
+  return out;
+}
+
+function tablaModelo(r) {
+  const m = r.modelo;
+  const out = ['== 5. Modelo (clasificación, análisis y reclamos)'];
+  if (!m.hay) {
+    out.push('  (base anterior a noviembre 2026: las llamadas al modelo no quedaban anotadas)');
+    return out;
+  }
+  if (m.total.calls === 0) {
+    out.push('  (sin llamadas al modelo en el período)');
+    return out;
+  }
+  const fila = (nombre, a) =>
+    '  ' +
+    celda(recortar(nombre, 32), 33) +
+    celda(a.calls, 6, true) +
+    celda(a.entrada, 11, true) +
+    celda(a.entrada > 0 ? `${Math.round((a.leidos / a.entrada) * 100)} %` : '-', 8, true) +
+    celda(a.salida, 9, true) +
+    celda(a.conCosto > 0 ? usd(a.usd) : '-', 9, true);
+  const encabezado = (nombre) =>
+    '  ' + celda(nombre, 33) + celda('llam.', 6, true) + celda('entrada', 11, true) + celda('caché', 8, true) + celda('salida', 9, true) + celda('US$', 9, true);
+  out.push(encabezado('por corrida'));
+  for (const c of m.porCorrida) out.push(fila(`#${c.id}`, c));
+  if (m.sinCorrida.calls > 0) out.push(fila('fuera de corridas', m.sinCorrida));
+  out.push(encabezado('por uso'));
+  for (const u of m.porUso) out.push(fila(u.uso, u));
+  out.push(fila('total', m.total));
+  out.push('  entrada y salida, en tokens · caché = parte de la entrada leída de caché');
+  if (m.total.failed > 0) out.push(`  ${m.total.failed} ${m.total.failed === 1 ? 'llamada falló (lo gastado cuenta)' : 'llamadas fallaron (lo gastado cuenta)'}`);
   return out;
 }
 
@@ -599,7 +688,7 @@ const NOTAS = [
 function render(r) {
   const rel = path.relative(process.cwd(), r.dbPath) || r.dbPath;
   return [
-    'Gasto en Apify por corrida (horas de Argentina)',
+    'Gasto en Apify y en el modelo por corrida (horas de Argentina)',
     `Período: ${fechaHoraLarga(r.desdeIso)} → ${fechaHoraLarga(r.hastaIso)}${r.porDefecto ? ' (últimas 24 horas)' : ''}`,
     `Base: ${rel} (solo lectura)`,
     '',
@@ -610,6 +699,8 @@ function render(r) {
     ...tablaTerminos(r),
     '',
     ...tablaTotal(r),
+    '',
+    ...tablaModelo(r),
     '',
     ...NOTAS,
   ];
@@ -660,6 +751,7 @@ module.exports = {
   abrirBase,
   faseDe,
   leerRendimiento,
+  leerModelo,
   buildReport,
   render,
 };

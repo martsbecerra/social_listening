@@ -24,7 +24,7 @@ const { processPendingReclamos } = require('./geoWorker');
 const { refreshStaleAccountStats, benchmarkLimiter } = require('./accountStats');
 const { refreshPostMetrics, refreshLimiter } = require('./metricsRefresh');
 const { runWithContext } = require('./usageContext');
-const { formatCycleCostLine, reconcileRealCosts } = require('./apifyCost');
+const { formatCycleCostLine, cacheWarning, reconcileRealCosts } = require('./apifyCost');
 const { estadoCorrida, resumenParaLog, resumenFallidas } = require('./runStatus');
 const { apifyLimiter } = require('./apify');
 const { imageLimiter } = require('./postImages');
@@ -466,11 +466,14 @@ async function runCycleUnlocked(plataformas, trigger = 'manual') {
           esperando: db.listRunSourcesOfRun(runId).filter((f) => f.estado === 'esperando').length,
           clasificaciones: clasificado.n,
           clasificacionesUsd: clasificado.usd,
+          modelo: db.sumLlmCallsByRun(runId),
         };
       } catch (err) {
         console.error('[costo] No se pudo contar lo pendiente del ciclo:', err.message);
       }
       console.log(formatCycleCostLine(closed, extra));
+      const aviso = cacheWarning(extra.modelo);
+      if (aviso) console.warn(aviso);
     }
     // Costo real de las llamadas cuyo run terminó hace más de 10 minutos
     // (Apify asienta el cobro con demora): casi siempre las de ciclos
