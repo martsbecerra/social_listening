@@ -49,6 +49,13 @@
 //                 `onMeta({ rawItems, maxItems, until, parcial })` (lo que
 //                 devolvió la consulta). Un error con `runPending` y
 //                 `apifyRunId` dice que la corrida sigue y no se esperó más.
+//   fetchProfiles(accounts)                               [opcional]
+//                 Los perfiles de varias cuentas en una sola consulta, para
+//                 el benchmark: { profiles: Map<cuenta en minúsculas,
+//                 { status: ok | vacia | incompleta, followers, posts }>,
+//                 parcial, results }. Una cuenta que no está en el mapa no
+//                 vino en la respuesta. Sin este método, el benchmark usa
+//                 scrapeAccount, cuenta por cuenta.
 //   recoverSearchRun({ actor, apifyRunId, termino, desdeIso })   [opcional]
 //                 Levanta una búsqueda que quedó esperando: { estado: ok |
 //                 parcial | corriendo | perdida | desconocido, posts }.

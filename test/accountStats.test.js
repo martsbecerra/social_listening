@@ -23,6 +23,9 @@ const CONFIG_PATH = path.join(tmp, 'monitoring.json');
 process.env.MONITORING_DB_PATH = DB_PATH;
 process.env.MONITORING_CONFIG_PATH = CONFIG_PATH;
 process.env.MONITORING_X_CONFIG_PATH = path.join(tmp, 'monitoring-x.json');
+// El benchmark de este test es el camino por cuenta (scrapeAccount); el de
+// perfiles, que es el default, está en test/benchmarkPerfiles.test.js.
+process.env.BENCHMARK_MODE = 'posteos';
 // La regla del alcance (src/reachRule.js) con sus valores por defecto,
 // aunque el entorno traiga otros.
 for (const name of Object.keys(process.env)) if (name.startsWith('REACH_')) delete process.env[name];

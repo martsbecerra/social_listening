@@ -88,6 +88,7 @@ social_listening_app/
 │   ├── reclamosFromAnalysis.js # reclamosGeo de Claude -> filas para la tabla reclamos.
 │   ├── monitor.js            # Orquestador del monitoreo (todas las redes) + config.
 │   ├── accountStats.js       # Benchmark por cuenta (solo redes con esa capability).
+│   ├── benchmarkMode.js      # Interruptor BENCHMARK_MODE (details | posteos), validado al arrancar.
 │   ├── reachRule.js          # Regla del alcance: razón con colchón, piso y cortes (REACH_* del .env), validada al arrancar.
 │   ├── metricsRefresh.js     # Refresco de métricas de posteos ya guardados: por URL con el actor oficial (REFRESH_MODE=url) o por perfil.
 │   ├── refreshMode.js        # Interruptor REFRESH_MODE (url | perfil), validado al arrancar.
@@ -296,8 +297,8 @@ como llegaba y `/API/...` pasaba sin sesión hasta el handler. Test:
      coincidencia literal con una de ellas viaja como pista al clasificador,
      que decide por el contenido (ver "Clasificación con contexto").
 
-  El benchmark por cuenta sigue como siempre: consulta el perfil de las
-  cuentas que aparecen en `detected_posts`. El refresco de métricas pide cada
+  El benchmark por cuenta consulta el perfil de las cuentas que aparecen en
+  `detected_posts` (ver "Benchmark por perfiles en lotes"). El refresco de métricas pide cada
   publicación vencida por su URL al actor oficial (ver "Refresco de métricas
   por URL" más abajo).
 
@@ -596,7 +597,8 @@ Starter (2,30 por 1.000):
 | Hashtag por ciclo | 0,0345 | 0,015 (30 incl.) |
 | Búsqueda por palabra clave: 0,015 + 0,0005 por resultado (con 13 resultados, 0,0215; con 100, 0,065; con el tope máximo de 2.000, 1,015) | no existe | 0,065 con 100 resultados |
 | Detalle de un resultado de búsqueda nuevo (una sola vez por posteo) | 0,0023, siempre con este actor | — (0,005 si se pidiera acá) |
-| Benchmark de una cuenta (15 posteos + seguidores) | 0,0368 (+1 consulta de perfil) | 0,0075 |
+| Benchmark de una cuenta (`BENCHMARK_MODE=details`, default: 12 publicaciones + seguidores) | 0,0023, siempre con este actor | — |
+| Benchmark de una cuenta (`BENCHMARK_MODE=posteos`: 15 posteos + seguidores) | 0,0368 (+1 consulta de perfil) | 0,0075 |
 | Refresco de métricas, por publicación (`REFRESH_MODE=url`, default) | 0,0023 por posteo vencido, siempre con este actor | — |
 | Refresco de métricas de una cuenta (15 posteos, `REFRESH_MODE=perfil`) | 0,0345 | 0,0075 |
 | Validar una cuenta / un hashtag al agregarlos | 0,0023 / 0,0023 | 0,005 / 0,015 |
@@ -613,7 +615,7 @@ consultas. A eso se suma el detalle de los resultados nuevos, como
 mucho `SEARCH_ENRICH_LIMIT` × 0,0023 por ciclo (0,23 con el default de 100)
 y en régimen mucho menos (unos 6 posteos nuevos por ciclo en septiembre
 2026): solo se paga por posteos que la búsqueda trae por primera vez. La búsqueda por palabra clave solo existe en apidojo. El
-benchmark sigue pagando consultas de perfil y el refresco paga 0,0023 por
+benchmark paga 0,0023 por cuenta y el refresco paga 0,0023 por
 publicación vencida (ver abajo). Para
 bajar el costo: menos búsquedas, topes más chicos, o espaciar el cron
 (`MONITOR_CRON`).
@@ -621,9 +623,10 @@ bajar el costo: menos búsquedas, topes más chicos, o espaciar el cron
 El benchmark por cuenta (`src/accountStats.js`) solo gasta cuando una cuenta
 aparece con un posteo nuevo y nunca se calculó o pasaron
 `BENCHMARK_RECALC_DAYS` desde el último cálculo, como mucho
-`MAX_ACCOUNTS_PER_CYCLE` cuentas por ciclo. Con apidojo los seguidores
-vienen en esa misma consulta; con el oficial es una consulta de perfil
-aparte. Una cuenta que no vuelve a aparecer no cuesta nada.
+`MAX_ACCOUNTS_PER_CYCLE` cuentas por ciclo. Los seguidores vienen en esa
+misma consulta (en modo `posteos` con el actor oficial, en una aparte). Una
+cuenta que no vuelve a aparecer no cuesta nada. Con 50 cuentas por ciclo, un
+techo de 0,115 (0,375 en modo `posteos`).
 
 El refresco de métricas (`src/metricsRefresh.js`, `REFRESH_MODE=url`) paga
 0,0023 por publicación vencida, en un run por ciclo (lotes de hasta 100
@@ -1674,12 +1677,42 @@ copias propias en JPEG**, hechas de esa única descarga.
   generadas: ni Apify ni descargas reales); SDD en
   `openspec/changes/monitoreo-fotos/`.
 
+### Benchmark por perfiles en lotes (`BENCHMARK_MODE`)
+
+Desde diciembre 2026 las publicaciones con las que se calculan las medianas
+de una cuenta salen de su perfil con `apify/instagram-scraper`
+(`resultsType: 'details'`), siempre con ese actor y con cualquier
+`IG_ACTOR`: cada perfil es UN resultado, 0,0023 usd contra los 0,0075 de la
+consulta de perfil de apidojo (15 posteos), y trae los seguidores y las
+últimas 12 publicaciones con sus likes, comentarios, tipo y fecha (prueba
+real del 30/11/2026 con 3 cuentas, 16 segundos; un "me gusta" oculto llega en
+-1 y queda sin dato). `BENCHMARK_MODE=posteos` (`src/benchmarkMode.js`,
+validado al arrancar) deja el camino anterior intacto: volver atrás es
+cambiar una línea del `.env`.
+
+- Las cuentas van en lotes de 10 por corrida (`BENCHMARK_PROFILES_PER_RUN`),
+  por el flujo asincrónico (la fila de `apify_calls` tiene el id del run y su
+  costo se concilia) y con `benchmarkLimiter`. El run lleva su tope (240 s):
+  si Apify lo corta, se usa lo que alcanzó a dejar.
+- Las medianas se calculan igual que antes (5 publicaciones o más, 90 días,
+  por tipo y general; los seguidores y las métricas de lo ya guardado salen
+  de la misma respuesta). Con 12 publicaciones en vez de 15, algunas cuentas
+  se quedan sin la mediana de un tipo y usan la general. A cuáles se les
+  calcula y cada cuánto no cambió.
+- Una cuenta privada, inexistente o sin publicaciones deja la marca del
+  intento, como siempre. Una que NO vino en la respuesta (o vino sin sus
+  publicaciones) sigue en la cola y recién a la segunda vez seguida queda
+  marcada (`benchmark_sin_respuesta:…` en `refresh_state`). Un lote que falla
+  deja a sus cuentas para el ciclo siguiente y no frena a los demás.
+- `scripts/recalc-account-stats.js` usa los mismos lotes y muestra el costo en
+  dólares antes de confirmar.
+
 ### Benchmark y refresco de métricas en paralelo
 
 `refreshStaleAccountStats` (`src/accountStats.js`) y `refreshPostMetrics`
-(`src/metricsRefresh.js`) lanzan todas sus cuentas (el refresco por URL, sus
-lotes de URLs) juntas con
-`Promise.allSettled`, igual que la detección con sus fuentes, en vez de un
+(`src/metricsRefresh.js`) lanzan todas sus cuentas (el benchmark por
+perfiles, sus lotes de cuentas; el refresco por URL, sus lotes de URLs) juntas
+con `Promise.allSettled`, igual que la detección con sus fuentes, en vez de un
 `for` secuencial. Cada uno regula cuántas llamadas van a la vez con SU
 PROPIO limitador (`benchmarkLimiter`, `refreshLimiter`; mismo valor de
 `APIFY_MAX_CONCURRENT`, instancia separada del `apifyLimiter` de

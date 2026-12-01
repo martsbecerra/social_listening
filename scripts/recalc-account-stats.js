@@ -12,7 +12,10 @@
 // Cada cuenta hace UNA sola pasada de Apify que sirve para tres cosas a la
 // vez: benchmark (medianas, con fallback a mediana global si falta el tipo),
 // seguidores, y actualizar likes/comments/post_type de los posteos ya
-// guardados que volvieron a aparecer en el scraping.
+// guardados que volvieron a aparecer en el scraping. Con BENCHMARK_MODE=details
+// (default) las cuentas van de a 10 por corrida del actor oficial, 0,0023 usd
+// cada una; con "posteos", una consulta por cuenta con el actor del monitoreo.
+// Una cuenta que no viene en la respuesta no cambia nada la primera vez.
 //
 //   node scripts/recalc-account-stats.js <cuenta>        # una cuenta puntual
 //   node scripts/recalc-account-stats.js --todas          # todo el universo, pide confirmación
@@ -37,6 +40,7 @@ const { stdin, stdout } = require('node:process');
 const accountStats = require('../src/accountStats');
 const db = require('../src/db');
 const { getPlatform } = require('../src/platforms');
+const { usdForItems } = require('../src/apifyCost');
 const { isQuotaExceeded } = require('../src/platforms/errors');
 const { runWithContext } = require('../src/usageContext');
 
@@ -85,6 +89,16 @@ async function recalcOne(account, { index, total } = {}) {
   console.log(`${prefix}@${account}...`);
 
   const result = await accountStats.computeAccountStats(account, PLATAFORMA);
+  printResult(result);
+  return result;
+}
+
+/** La línea de una cuenta ya calculada (o que no vino en la respuesta). */
+function printResult(result) {
+  if (result.pending) {
+    console.log('  no vino en la respuesta: no se guardó nada (a la segunda vez seguida queda la marca del intento).');
+    return;
+  }
   let refLine = 'sin datos suficientes (menos de 5 posteos recientes)';
   if (result.groupsSaved > 0) {
     refLine = `${result.groupsSaved} grupo(s) con referencia guardada`;
@@ -96,7 +110,6 @@ async function recalcOne(account, { index, total } = {}) {
     `  ${result.fetched} posteos traídos, ${result.recent} de los últimos 3 meses, ${refLine}, ` +
       `seguidores: ${result.followersFound ? 'sí' : 'no'}, ${result.postsUpdated} posteo(s) con métricas actualizadas.`
   );
-  return result;
 }
 
 /**
@@ -160,12 +173,16 @@ async function runAccountList(accounts, { si, sourceLabel } = {}) {
     return { quotaExceeded: false };
   }
 
-  // Con apidojo cada cuenta es UNA consulta de perfil que ya trae los
-  // seguidores; con el actor oficial son resultados más una consulta de
-  // perfil aparte por cuenta.
+  // Con BENCHMARK_MODE=details cada cuenta es UN resultado del actor oficial,
+  // en lotes. Con "posteos": con apidojo, UNA consulta de perfil que ya trae
+  // los seguidores; con el oficial, resultados más una consulta de perfil
+  // aparte por cuenta.
   const ig = getPlatform('instagram');
-  const estimate =
-    ig.provider === 'apidojo'
+  const porLotes = accountStats.usesProfiles(ig);
+  const porCorrida = porLotes ? accountStats.BENCHMARK_PROFILES_PER_RUN : 1;
+  const estimate = porLotes
+    ? `${accounts.length} perfiles con apify~instagram-scraper, en lotes de ${porCorrida} ≈ US$ ${usdForItems(accounts.length).toFixed(4)} (los seguidores vienen en el perfil).`
+    : ig.provider === 'apidojo'
       ? `${accounts.length} consultas de perfil de ${accountStats.BENCHMARK_POST_LIMIT} posteos (actor ${ig.actorId}; los seguidores vienen en la misma consulta).`
       : `hasta ${accounts.length} x ${accountStats.BENCHMARK_POST_LIMIT} resultados de Apify, más ${accounts.length} consultas de perfil (actor ${ig.actorId}).`;
   console.log(`Se van a procesar ${accounts.length} cuentas${sourceLabel ? ` (${sourceLabel})` : ''}. Estimado: ${estimate}`);
@@ -184,18 +201,46 @@ async function runAccountList(accounts, { si, sourceLabel } = {}) {
   let postsUpdated = 0;
   let apifyResultsConsumed = 0;
   let profileChecks = 0;
+  let profileResults = 0;
+  let sinRespuesta = 0;
   let quotaExceeded = false;
 
-  for (let i = 0; i < accounts.length; i++) {
-    const account = accounts[i];
+  const sumar = (result) => {
+    if (result.pending) {
+      sinRespuesta += 1;
+      return;
+    }
+    if (result.groupsSaved > 0) computed += 1;
+    else insufficientData += 1;
+    if (!result.followersFound) withoutFollowers += 1;
+    postsUpdated += result.postsUpdated;
+    apifyResultsConsumed += result.fetched;
+    profileChecks += result.followersChecked;
+  };
+
+  /** Un lote de perfiles (BENCHMARK_MODE=details): una corrida, una línea por cuenta. */
+  const recalcLote = async (lote, desde) => {
+    const { outcomes, results } = await accountStats.computeAccountStatsBatch(lote, PLATAFORMA);
+    profileResults += results;
+    outcomes.forEach((o, k) => {
+      console.log(`[${desde + k + 1}/${accounts.length}] @${o.account}...`);
+      if (o.failed) {
+        failed += 1;
+        console.error(`  @${o.account}: no se pudo guardar.`);
+        return;
+      }
+      const result = o.result || { pending: true };
+      printResult(result);
+      sumar(result);
+    });
+  };
+
+  for (let i = 0; i < accounts.length; i += porCorrida) {
+    const lote = accounts.slice(i, i + porCorrida);
+    const account = lote.length === 1 ? lote[0] : `${lote[0]} y ${lote.length - 1} más`;
     try {
-      const result = await recalcOne(account, { index: i + 1, total: accounts.length });
-      if (result.groupsSaved > 0) computed += 1;
-      else insufficientData += 1;
-      if (!result.followersFound) withoutFollowers += 1;
-      postsUpdated += result.postsUpdated;
-      apifyResultsConsumed += result.fetched;
-      profileChecks += result.followersChecked;
+      if (porLotes) await recalcLote(lote, i);
+      else sumar(await recalcOne(lote[0], { index: i + 1, total: accounts.length }));
     } catch (err) {
       if (isQuotaExceeded(err)) {
         // Se agotó la cuota mensual de Apify: seguir con las que faltan
@@ -211,9 +256,9 @@ async function runAccountList(accounts, { si, sourceLabel } = {}) {
         );
         break;
       }
-      // Una cuenta que falla por otro motivo (privada, borrada, error
-      // puntual de Apify) nunca aborta la corrida — se loguea y se sigue.
-      failed += 1;
+      // Una cuenta (o un lote) que falla por otro motivo (privada, borrada,
+      // error puntual de Apify) nunca aborta la corrida — se loguea y se sigue.
+      failed += lote.length;
       console.error(`  @${account}: falló — ${err.message}`);
     }
   }
@@ -222,9 +267,14 @@ async function runAccountList(accounts, { si, sourceLabel } = {}) {
   console.log(`Calculadas: ${computed}`);
   console.log(`Sin stats (menos de 5 posteos recientes): ${insufficientData}`);
   console.log(`Fallaron: ${failed}`);
+  if (sinRespuesta > 0) console.log(`No vinieron en la respuesta: ${sinRespuesta}`);
   console.log(`Sin seguidores (fetch fallido o cuenta privada): ${withoutFollowers}`);
   console.log(`Posteos actualizados: ${postsUpdated}`);
-  console.log(`Resultados de Apify consumidos: ${apifyResultsConsumed} posteos + ${profileChecks} consultas de perfil`);
+  console.log(
+    porLotes
+      ? `Resultados de Apify consumidos: ${profileResults} perfiles`
+      : `Resultados de Apify consumidos: ${apifyResultsConsumed} posteos + ${profileChecks} consultas de perfil`
+  );
 
   printGoalCheck();
 
