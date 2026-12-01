@@ -45,7 +45,10 @@ saber antes de tocar algo.
   `apify` = `apify/instagram-scraper` (`src/platforms/instagramApify.js`, el
   comportamiento anterior, sin cambios). `src/platforms/instagram.js` es la
   fachada: monitor, accountStats, metricsRefresh, db, server y frontend no
-  saben qué actor hay abajo. Un valor desconocido aborta el arranque.
+  saben qué actor hay abajo. Un valor desconocido aborta el arranque. Dos
+  consultas van SIEMPRE por el oficial, con cualquier `IG_ACTOR`: el detalle
+  de posteos sueltos (`fetchPostDetails`) y los perfiles del benchmark
+  (`fetchProfiles`, ver "Benchmark por perfiles en lotes").
 - **Análisis de publicación** (`src/apify.js` → `fetchAnalysisPost` y
   `fetchAnalysisComments`, que llama `src/analysisJob.js` desde
   `POST /api/analyze`): la publicación, SIEMPRE `apify/instagram-scraper`;
@@ -108,10 +111,10 @@ resultado de búsqueda sin caption (ni después del detalle) se descarta,
 salvo que tenga portada y la foto de respaldo esté encendida: ahí lo
 clasifica el modelo mirando la imagen (ver "Foto de respaldo y cuentas
 excluidas"). El
-benchmark sigue igual: trabaja sobre las cuentas que aparecen en
-`detected_posts`, con consultas de perfil (`scrapeAccount` sigue existiendo
-para eso, para validar cuentas al agregarlas y para el refresco en modo
-perfil). El refresco de métricas pide cada publicación vencida por su URL al
+benchmark trabaja sobre las cuentas que aparecen en `detected_posts`, con su
+perfil (ver "Benchmark por perfiles en lotes"; `scrapeAccount` sigue
+existiendo para su modo anterior, para validar cuentas al agregarlas y para
+el refresco en modo perfil). El refresco de métricas pide cada publicación vencida por su URL al
 actor oficial (ver "Refresco de métricas por URL").
 
 Relevancia y dedupe viven en `src/monitor.js` (`evaluateRelevance`; si un
@@ -371,7 +374,9 @@ su marca.
   incluidos): `APIFY_RATE_{FREE,STARTER,SCALE}` por 1000 y `APIFY_PLAN`. El
   detalle de resultados de búsqueda queda registrado con este actor,
   `query_type` `post`, fase `busqueda`; el refresco de métricas por URL,
-  con `query_type` `post`, fase `refresco`.
+  con `query_type` `post`, fase `refresco`; los perfiles del benchmark, con
+  `query_type` `details`, fase `benchmark` y su run (van por el asincrónico:
+  su `usd_real` se concilia).
 - `apidojo/instagram-scraper-api` cobra **por consulta** con posteos
   incluidos, más `APIDOJO_RATE_ITEM` (0,0005) por posteo de más: perfil
   0,005 (10 incl.), hashtag 0,015 (30), posteo suelto 0,005
@@ -527,8 +532,8 @@ qué falló salen de `runStatus.resumenFallidas`, los mismos en el recuadro,
 la barra superior, el Pipeline y el inicio.
 
 `refreshStaleAccountStats` y `refreshPostMetrics` también lanzan sus
-cuentas (el refresco por URL, sus lotes de URLs) con `Promise.allSettled`,
-cada uno a través de SU PROPIO limitador
+cuentas (el benchmark por perfiles, sus lotes de cuentas; el refresco por
+URL, sus lotes de URLs) con `Promise.allSettled`, cada uno a través de SU PROPIO limitador
 (`benchmarkLimiter`, `refreshLimiter` en `src/concurrencyLimiter.js`) —
 NUNCA el `apifyLimiter` de `src/apify.js`: compartir esa instancia entre la
 capa "cuenta" y la capa "llamada real" (`runActorSync` usa `apifyLimiter`
@@ -540,6 +545,41 @@ corta los lanzamientos pendientes apenas una llamada devuelve
 `QUOTA_EXCEEDED` (las ya en vuelo terminan); el benchmark automático no
 tenía este corte antes, se agregó porque paralelizar sin él dispararía N
 llamadas condenadas a la vez.
+
+## Benchmark por perfiles en lotes (`src/accountStats.js`, diciembre 2026)
+
+Rama `benchmark-piso`. `BENCHMARK_MODE` (`src/benchmarkMode.js`; validado al
+arrancar, con su línea): `details` (default) o `posteos`, el camino anterior
+intacto (`scrapeAccount` por cuenta, `BENCHMARK_POST_LIMIT`, 0,0075): volver
+atrás es un cambio de `.env`. Tests: `test/benchmarkPerfiles.test.js` (con la
+respuesta real de 3 perfiles, anonimizada, en
+`test/fixtures/apify/perfiles-details.json`); los del camino por cuenta
+(`accountStats`, `parallelRefresh`, `likesNull`, `igActorSwitch`,
+`apidojoProvider`, `apifyCosts`, `corridaHonda`, `fuentesPorCorrida`,
+`postImagesCiclo`) fijan `BENCHMARK_MODE=posteos`: un test nuevo que corra
+un ciclo entero tiene que fijarlo o stubear `instagram.fetchProfiles`.
+
+- **Traer**: `instagram.fetchProfiles(cuentas)`, SIEMPRE
+  `apify/instagram-scraper` con `resultsType: 'details'`, 0,0023 por perfil,
+  en lotes de `BENCHMARK_PROFILES_PER_RUN` (10) por corrida, por el flujo
+  asincrónico (id del run, `usd_real`) y con su tope en el POST (240 s). Cada
+  perfil: seguidores y las últimas 12 publicaciones (`latestPosts`: likes -1
+  es null; sin `productType`: el tipo sale de `type`; las fijadas y las en
+  colaboración, incluidas, como en apidojo). Una corrida que Apify cortó
+  entrega lo que dejó (`parcial`). `status`: `ok` | `vacia` (no existe,
+  privada, sin publicaciones) | `incompleta` (dice tener publicaciones y no
+  vino ninguna, o un error que no dice nada de la cuenta); la que no está en
+  el mapa no vino.
+- **Guardar**: `savePass`, la misma cuenta para los dos modos (mínimo 5
+  publicaciones, 90 días, por tipo y general). `vacia` deja la marca del
+  intento. `incompleta` o ausente sigue en la cola y a la segunda vez SEGUIDA
+  queda marcada (`benchmark_sin_respuesta:<red>:<cuenta>` en
+  `refresh_state`; una respuesta buena la borra; una ausente en una corrida
+  cortada no cuenta). Un lote que falla no toca a sus cuentas ni frena a los
+  demás; la cuota corta los que faltan lanzar, como siempre.
+- Qué cuentas y cuándo (`selectAccountsForRecalc`, `MAX_ACCOUNTS_PER_CYCLE`,
+  `BENCHMARK_RECALC_DAYS`) no cambió. `scripts/recalc-account-stats.js` usa los
+  mismos lotes y confirma con el costo en dólares.
 
 ## Refresco de métricas por URL (`src/metricsRefresh.js`)
 
