@@ -47,8 +47,8 @@ try {
   resolveBackfillMax();
   resolveRateLimitConfig();
   resolveFotoConfig();
-  resolveCacheConfig();
   resolveFiltroConfig();
+  resolveCacheConfig();
 } catch (err) {
   abortarArranque([err.message]);
 }
