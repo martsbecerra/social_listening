@@ -12,8 +12,9 @@
 require('dotenv').config();
 
 // IG_ACTOR (apidojo | apify, ver src/platforms/igActor.js), REFRESH_MODE
-// (url | perfil, ver src/refreshMode.js) y los números del alcance (REACH_*,
-// ver src/reachRule.js) se validan ANTES de cargar el resto:
+// (url | perfil, ver src/refreshMode.js), BENCHMARK_MODE (details | posteos,
+// ver src/benchmarkMode.js) y los números del alcance (REACH_*, ver
+// src/reachRule.js) se validan ANTES de cargar el resto:
 // src/platforms/instagram.js, src/metricsRefresh.js y src/accountStats.js
 // tiran al cargar si el valor no es válido, y el arranque tiene que abortar
 // con un mensaje claro en vez de un stack trace. abortarArranque está más
@@ -24,6 +25,7 @@ require('dotenv').config();
 // (CLASIFICAR_CON_FOTO, CLASIFICADOR_FOTO_MAX, src/clasificadorFoto.js), igual.
 const { resolveIgActor } = require('./src/platforms/igActor');
 const { resolveRefreshMode } = require('./src/refreshMode');
+const { resolveBenchmarkMode, describeBenchmarkMode } = require('./src/benchmarkMode');
 const { resolveReachRule, describeReachRule } = require('./src/reachRule');
 const { resolveSearchWait, describeSearchWait } = require('./src/searchWait');
 const { resolveTopeConfig, describeTopeConfig } = require('./src/busquedaTope');
@@ -36,6 +38,7 @@ const { resolveCacheConfig, describeCacheConfig } = require('./src/llm/cache');
 try {
   resolveIgActor();
   resolveRefreshMode();
+  resolveBenchmarkMode();
   resolveSearchWait();
   resolveTopeConfig();
   resolveDeepConfig();
@@ -714,6 +717,9 @@ const server = app.listen(PORT, () => {
     `   Refresco de métricas: REFRESH_MODE=${resolveRefreshMode()} (${
       resolveRefreshMode() === 'url' ? 'por URL con apify~instagram-scraper, 0,0023 usd por posteo' : 'por perfil con el actor del monitoreo'
     })`
+  );
+  console.log(
+    `   Benchmark por cuenta (BENCHMARK_MODE, MAX_ACCOUNTS_PER_CYCLE): ${describeBenchmarkMode(resolveBenchmarkMode())}; hasta ${accountStats.MAX_ACCOUNTS_PER_CYCLE} cuentas por corrida`
   );
   console.log(`   Tarifas de apidojo (APIDOJO_*, usd estimado hasta conciliar el real): ${require('./src/apifyCost').describeApidojoRates()}`);
   console.log(`   Búsquedas (SEARCH_WAIT_MS, SEARCH_RUN_TIMEOUT_SECS): ${describeSearchWait(resolveSearchWait())}`);

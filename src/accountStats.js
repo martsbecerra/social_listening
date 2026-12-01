@@ -23,6 +23,13 @@
 // vuelve a aparecer conserva su mediana tal cual, sin volver a pagarla.
 // La condición sale de la base (detected_at vs. computed_at, ver
 // db.listAccountBenchmarkActivity), no de estado en memoria.
+//
+// De dónde salen las publicaciones (BENCHMARK_MODE, src/benchmarkMode.js): por
+// defecto, del perfil de la cuenta con el actor oficial, en lotes de varias
+// cuentas por corrida (fetchProfiles del adapter); con "posteos", de una
+// consulta por cuenta con el actor del monitoreo, como antes. Traer y guardar
+// están separados (fetchOnePass / computeAccountStatsBatch y savePass): las
+// medianas se calculan igual en los dos modos.
 // ==========================================================================
 
 const db = require('./db');
@@ -32,6 +39,7 @@ const { getPlatform, listPlatformIds } = require('./platforms');
 const { isQuotaExceeded } = require('./platforms/errors');
 const { createLimiter } = require('./concurrencyLimiter');
 const { resolveReachRule, reachLevel } = require('./reachRule');
+const { resolveBenchmarkMode } = require('./benchmarkMode');
 
 // Limitador PROPIO para el nivel "cuenta" del benchmark — nunca el
 // apifyLimiter de src/apify.js. computeAccountStats termina llamando a
@@ -71,6 +79,17 @@ const REACH_RULE = resolveReachRule();
 // 25/9/2026) y esos posteos quedaban días "sin referencia". 50 la vacía en
 // un ciclo normal; cada cuenta cuesta una consulta de perfil (0,0075 usd).
 const MAX_ACCOUNTS_PER_CYCLE = Number(process.env.MAX_ACCOUNTS_PER_CYCLE) || 50;
+// De dónde salen las publicaciones (ver el encabezado). Se lee una vez, al
+// cargar el módulo; un valor desconocido tira acá.
+const BENCHMARK_MODE = resolveBenchmarkMode();
+// Cuentas por corrida del actor oficial en modo details. Chico a propósito:
+// un lote que falla deja solo a estas cuentas para el ciclo siguiente.
+const BENCHMARK_PROFILES_PER_RUN = 10;
+// Veces SEGUIDAS que una cuenta pedida puede no venir en la respuesta (o
+// venir incompleta) antes de dejar la marca del intento: a la primera sigue
+// en la cola, porque un fallo de paso la dejaría BENCHMARK_RECALC_DAYS sin
+// referencia.
+const BENCHMARK_MISSES_TO_MARK = 2;
 
 // Las funciones de una sola cuenta reciben la plataforma SIEMPRE: no hay
 // default a Instagram (un llamador que la olvide etiquetaría mal sin error).
@@ -102,6 +121,28 @@ function benchmarkPlatformIds(plataformas) {
   });
 }
 
+/** ¿El benchmark de esta plataforma va por perfiles en lotes? Solo si lo pide BENCHMARK_MODE y el adapter sabe traerlos. */
+function usesProfiles(adapter) {
+  return BENCHMARK_MODE === 'details' && typeof adapter.fetchProfiles === 'function';
+}
+
+/** La lista en tandas de a `size`. */
+function chunk(list, size) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/** Clave de refresh_state con las veces seguidas que una cuenta no vino en la respuesta. */
+function missKey(plataforma, account) {
+  return `benchmark_sin_respuesta:${plataforma}:${String(account).toLowerCase()}`;
+}
+
+function forgetMisses(plataforma, account) {
+  const key = missKey(plataforma, account);
+  if (db.getRefreshState(key) != null) db.deleteRefreshState(key);
+}
+
 /**
  * Universo de cuentas de UNA plataforma para la carga manual
  * (scripts/recalc-account-stats.js --todas): la unión de las trackeadas
@@ -130,11 +171,26 @@ function buildAccountUniverse(plataforma) {
 }
 
 /**
- * Trae hasta BENCHMARK_POST_LIMIT posteos recientes de la cuenta (mismo
- * adapter de plataforma que ya usa el monitoreo — src/platforms/),
- * descarta los de más de 3 meses, agrupa por tipo de posteo y guarda una
- * mediana por grupo con 5 posteos o más. Los grupos con menos posteos no
- * generan fila (esa cuenta/tipo queda "sin referencia" al clasificar).
+ * Modo posteos: una consulta de perfil de la cuenta (hasta
+ * BENCHMARK_POST_LIMIT posteos recientes) con el actor del monitoreo. Los
+ * seguidores salen de esos mismos posteos (Instagram con apidojo trae
+ * owner.followerCount en cada uno) o, si ninguno los trae, de la consulta
+ * aparte del adapter (actor oficial), que savePass hace al guardar.
+ */
+async function fetchOnePass(adapter, account) {
+  const posts = await adapter.scrapeAccount(account, {
+    resultsLimit: BENCHMARK_POST_LIMIT,
+    lookback: undefined, // sin filtro de fecha en la fuente: el filtro de 3 meses se hace al guardar.
+  });
+  const withFollowers = posts.find((p) => p && p.followers != null);
+  return withFollowers ? { posts, followers: withFollowers.followers } : { posts, fetchFollowers: () => adapter.fetchAccountFollowers(account) };
+}
+
+/**
+ * Guarda una pasada de la cuenta: descarta los posteos de más de 3 meses,
+ * agrupa por tipo de posteo y guarda una mediana por grupo con 5 posteos o
+ * más. Los grupos con menos posteos no generan fila (esa cuenta/tipo queda
+ * "sin referencia" al clasificar). Es la misma cuenta para los dos modos.
  *
  * Una sola pasada de la fuente hace tres cosas a la vez (no se paga tres
  * veces por la misma cuenta):
@@ -147,9 +203,6 @@ function buildAccountUniverse(plataforma) {
  *      si sus likes/comments cambiaron desde que se detectaron, se
  *      actualizan acá "gratis", sin una corrida aparte.
  *
- * En una plataforma sin benchmark no hace nada (devuelve skipped: true):
- * no se gasta una consulta que después no se puede usar.
- *
  * Si la pasada no trae 5 posteos recientes (la cuenta publica poco, está
  * privada, o la fuente devolvió vacío), el intento igual deja marca: se
  * escribe la fila global con el n_posts real (< 5, incluso 0: clasifica
@@ -158,23 +211,13 @@ function buildAccountUniverse(plataforma) {
  * computed_at (attemptOnly: true). Sin la marca, la cuenta volvería a la
  * cola de recálculo en cada ciclo en que tenga un posteo.
  *
- * @param {string} account
- * @param {string} plataforma
- * @returns {Promise<{ account: string, plataforma: string, fetched: number, recent: number, groupsSaved: number, attemptOnly: boolean, referenceKept: boolean, followersChecked: number, followersFound: boolean, postsUpdated: number, skipped?: boolean }>}
+ * @param {{ account: string, plataforma: string, posts: object[], followers?: number|null, fetchFollowers?: () => Promise<number|null> }} pass
+ *   followers: los que trajo la pasada (null: no los trajo). fetchFollowers:
+ *   la consulta aparte, si hace falta hacerla (solo modo posteos).
+ * @returns {Promise<{ account: string, plataforma: string, fetched: number, recent: number, groupsSaved: number, attemptOnly: boolean, referenceKept: boolean, followersChecked: number, followersFound: boolean, postsUpdated: number }>}
  */
-async function computeAccountStats(account, plataforma) {
-  requirePlataforma(plataforma, 'computeAccountStats');
-  const adapter = getPlatform(plataforma);
-  const capabilities = adapter.capabilities || {};
-  if (!capabilities.benchmark) {
-    console.log(`[accountStats] ${plataforma} no tiene benchmark: no se calcula nada para @${account}.`);
-    return { account, plataforma, fetched: 0, recent: 0, groupsSaved: 0, attemptOnly: false, referenceKept: false, followersChecked: 0, followersFound: false, postsUpdated: 0, skipped: true };
-  }
-
-  const posts = await adapter.scrapeAccount(account, {
-    resultsLimit: BENCHMARK_POST_LIMIT,
-    lookback: undefined, // sin filtro de fecha en la fuente: el filtro de 3 meses se hace acá abajo.
-  });
+async function savePass({ account, plataforma, posts, followers: followersFromPass = null, fetchFollowers = null }) {
+  const capabilities = getPlatform(plataforma).capabilities || {};
 
   // Cruce por id: actualiza likes/comments/post_type de los posteos que YA
   // estaban guardados (post_type solo si les faltaba) desde el mismo
@@ -189,10 +232,9 @@ async function computeAccountStats(account, plataforma) {
     }
   }
 
-  // Seguidores: solo si la plataforma los expone. Primero los que vinieron
-  // con los posteos de esta misma pasada (Instagram con apidojo trae
-  // owner.followerCount en cada uno: cero consultas extra); si ninguno lo
-  // trajo, la consulta aparte del adapter (actor oficial), que cuenta como
+  // Seguidores: solo si la plataforma los expone. Los que vinieron con esta
+  // misma pasada (cero consultas extra) o, si no vinieron y hay consulta
+  // aparte (modo posteos con el actor oficial), esa, que cuenta como
   // followersChecked. fetchAccountFollowers ya nunca tira (devuelve null sin
   // token/cuenta privada/etc.), pero el try/catch queda igual acá: si algo
   // inesperado fallara guardando la caché, no tiene que tirar abajo el
@@ -202,12 +244,9 @@ async function computeAccountStats(account, plataforma) {
   let followersFound = false;
   if (capabilities.followers) {
     try {
-      const fromPosts = posts.find((p) => p && p.followers != null);
-      let followers;
-      if (fromPosts) {
-        followers = fromPosts.followers;
-      } else {
-        followers = await adapter.fetchAccountFollowers(account);
+      let followers = followersFromPass;
+      if (followers == null && typeof fetchFollowers === 'function') {
+        followers = await fetchFollowers();
         followersChecked = 1;
       }
       if (followers != null) {
@@ -302,6 +341,92 @@ async function computeAccountStats(account, plataforma) {
 }
 
 /**
+ * Benchmark de varias cuentas con UNA corrida de perfiles (modo details).
+ * Guarda cada cuenta que vino; de las demás:
+ *   - `vacia` (no existe, privada, sin publicaciones): queda la marca del
+ *     intento, como siempre.
+ *   - `incompleta` o ausente en una corrida que terminó bien: sigue en la
+ *     cola y, a la segunda vez seguida, queda la marca del intento (si no,
+ *     una cuenta que el actor no puede leer volvería a pagarse en cada ciclo).
+ *   - ausente en una corrida que Apify cortó (`parcial`): sigue en la cola y
+ *     no cuenta como una vez.
+ * Tira si la corrida falla sin dejar nada: ninguna cuenta cambia.
+ *
+ * @param {string[]} accounts
+ * @param {string} plataforma con fetchProfiles en su adapter
+ * @returns {Promise<{ outcomes: { account: string, result?: object, pending?: boolean, marked?: boolean, failed?: boolean }[], results: number, parcial: boolean }>}
+ *   outcomes en el orden pedido. `result` sin `marked` es una cuenta que
+ *   vino; con `marked`, la que quedó con la marca por no venir dos veces.
+ */
+async function computeAccountStatsBatch(accounts, plataforma) {
+  requirePlataforma(plataforma, 'computeAccountStatsBatch');
+  const adapter = getPlatform(plataforma);
+  const { profiles, parcial, results } = await adapter.fetchProfiles(accounts);
+  const outcomes = [];
+  for (const account of accounts) {
+    const profile = profiles.get(String(account).toLowerCase());
+    try {
+      if (profile && profile.status !== 'incompleta') {
+        const result = await savePass({ account, plataforma, posts: profile.posts, followers: profile.followers });
+        forgetMisses(plataforma, account);
+        outcomes.push({ account, result });
+        continue;
+      }
+      // No vino (o vino sin sus publicaciones): los seguidores, si están, se
+      // guardan igual; lo demás espera.
+      if (profile && profile.followers != null) {
+        db.upsertAccountFollowers({ account, plataforma, followers: profile.followers, updatedAt: new Date().toISOString() });
+        db.updateFollowersForAccount(account, profile.followers, plataforma);
+      }
+      if (!profile && parcial) {
+        outcomes.push({ account, pending: true });
+        continue;
+      }
+      const misses = (Number(db.getRefreshState(missKey(plataforma, account))) || 0) + 1;
+      if (misses < BENCHMARK_MISSES_TO_MARK) {
+        db.setRefreshState(missKey(plataforma, account), String(misses));
+        outcomes.push({ account, pending: true });
+        continue;
+      }
+      const result = await savePass({ account, plataforma, posts: [] });
+      forgetMisses(plataforma, account);
+      outcomes.push({ account, result, marked: true });
+    } catch (err) {
+      // Una cuenta que no se pudo guardar no frena a las demás del lote.
+      console.error(`[accountStats] (${plataforma}) No se pudo guardar @${account}:`, err.message);
+      outcomes.push({ account, failed: true });
+    }
+  }
+  return { outcomes, results, parcial };
+}
+
+/**
+ * Benchmark de UNA cuenta, en el modo que indique BENCHMARK_MODE (ver
+ * savePass, que es lo que guarda). En una plataforma sin benchmark no hace
+ * nada (devuelve skipped: true): no se gasta una consulta que después no se
+ * puede usar. En modo details, si la cuenta no vino en la respuesta
+ * devuelve `pending: true` (sigue en la cola, no se guardó nada).
+ *
+ * @param {string} account
+ * @param {string} plataforma
+ * @returns {Promise<{ account: string, plataforma: string, fetched: number, recent: number, groupsSaved: number, attemptOnly: boolean, referenceKept: boolean, followersChecked: number, followersFound: boolean, postsUpdated: number, skipped?: boolean, pending?: boolean }>}
+ */
+async function computeAccountStats(account, plataforma) {
+  requirePlataforma(plataforma, 'computeAccountStats');
+  const adapter = getPlatform(plataforma);
+  const nothing = { account, plataforma, fetched: 0, recent: 0, groupsSaved: 0, attemptOnly: false, referenceKept: false, followersChecked: 0, followersFound: false, postsUpdated: 0 };
+  if (!(adapter.capabilities || {}).benchmark) {
+    console.log(`[accountStats] ${plataforma} no tiene benchmark: no se calcula nada para @${account}.`);
+    return { ...nothing, skipped: true };
+  }
+  if (!usesProfiles(adapter)) return savePass({ account, plataforma, ...(await fetchOnePass(adapter, account)) });
+  const { outcomes } = await computeAccountStatsBatch([account], plataforma);
+  const [outcome] = outcomes;
+  if (outcome.failed) throw new Error(`No se pudo guardar el benchmark de @${account}.`);
+  return outcome.result || { ...nothing, pending: true };
+}
+
+/**
  * Función pura (sin DB, sin fuente, sin reloj) que decide qué cuentas se
  * recalculan este ciclo a partir de lo que devuelve
  * db.listAccountBenchmarkActivity: las que tienen `eligibleSince`, en
@@ -334,50 +459,66 @@ function selectAccountsForRecalc(activityRows, maxPerCycle) {
  * BENCHMARK_RECALC_DAYS o más días al momento de detectar ese posteo. Como
  * mucho `maxPerCycle` por corrida. Ver refreshStaleAccountStats.
  *
- * Las cuentas se lanzan TODAS juntas con Promise.allSettled — el orden de
- * llegada de selectAccountsForRecalc decide la prioridad del tope, no el
- * orden de ejecución — y benchmarkLimiter (propio de este módulo, NUNCA el
- * apifyLimiter de src/apify.js: ver el comentario junto a su declaración)
- * regula cuántas corren a la vez, igual que ya hace la detección con sus
- * fuentes. Un flag compartido (`quotaExceeded`) hace que, apenas una
- * llamada devuelve cuota agotada, ninguna tarea TODAVÍA no arrancada
- * llegue a llamar a la fuente — las que ya estaban en vuelo terminan igual.
+ * Las consultas (una por cuenta; en modo details, una por lote de
+ * BENCHMARK_PROFILES_PER_RUN cuentas) se lanzan TODAS juntas con
+ * Promise.allSettled — el orden de llegada de selectAccountsForRecalc decide
+ * la prioridad del tope, no el orden de ejecución — y benchmarkLimiter
+ * (propio de este módulo, NUNCA el apifyLimiter de src/apify.js: ver el
+ * comentario junto a su declaración) regula cuántas corren a la vez, igual
+ * que ya hace la detección con sus fuentes. Un flag compartido
+ * (`quotaExceeded`) hace que, apenas una llamada devuelve cuota agotada,
+ * ninguna tarea TODAVÍA no arrancada llegue a llamar a la fuente — las que
+ * ya estaban en vuelo terminan igual. Un lote que falla deja a SUS cuentas
+ * para el ciclo siguiente y no frena a los demás.
  */
 async function refreshStaleAccountStatsFor(plataforma, { maxPerCycle = MAX_ACCOUNTS_PER_CYCLE } = {}) {
   const activity = db.listAccountBenchmarkActivity(plataforma, BENCHMARK_RECALC_DAYS);
   const { toProcess, deferred, upToDate } = selectAccountsForRecalc(activity, maxPerCycle);
   progress.startPhase('Calculando benchmark de cuentas', toProcess.length);
 
+  const porLotes = usesProfiles(getPlatform(plataforma));
+  const tandas = chunk(
+    toProcess.map(({ account }) => account),
+    porLotes ? BENCHMARK_PROFILES_PER_RUN : 1
+  );
+  const nombreDe = (accounts) => (accounts.length === 1 ? `@${accounts[0]}` : `@${accounts[0]} y ${accounts.length - 1} más`);
+
   let quotaExceeded = false;
   let skippedByQuota = 0;
   let quotaLoggedOnce = false;
 
+  /** Una consulta a la fuente: una cuenta (modo posteos) o un lote (modo details). */
+  const pasada = async (accounts) => {
+    if (porLotes) return computeAccountStatsBatch(accounts, plataforma);
+    const result = await computeAccountStats(accounts[0], plataforma);
+    return { outcomes: [{ account: accounts[0], result }], results: result.fetched };
+  };
+
   const settled = await Promise.allSettled(
-    toProcess.map(({ account }) =>
+    tandas.map((accounts) =>
       benchmarkLimiter.run(async () => {
         if (quotaExceeded) {
-          skippedByQuota += 1;
-          return { account, skipped: true };
+          skippedByQuota += accounts.length;
+          return { outcomes: [], results: 0 };
         }
         try {
-          const result = await computeAccountStats(account, plataforma);
-          progress.tick(1, { ok: true });
-          return { account, result };
+          const hecho = await pasada(accounts);
+          for (const o of hecho.outcomes) progress.tick(1, { ok: Boolean(o.result) });
+          return hecho;
         } catch (err) {
-          const quotaHit = isQuotaExceeded(err);
-          if (quotaHit) {
+          if (isQuotaExceeded(err)) {
             quotaExceeded = true;
             if (!quotaLoggedOnce) {
               quotaLoggedOnce = true;
-              console.log(`[accountStats] (${plataforma}) cuota de la fuente agotada, cortando la corrida en @${account}.`);
+              console.log(`[accountStats] (${plataforma}) cuota de la fuente agotada, cortando la corrida en ${nombreDe(accounts)}.`);
             }
           } else {
-            console.error(`[accountStats] (${plataforma}) No se pudo recalcular @${account}:`, err.message);
+            console.error(`[accountStats] (${plataforma}) No se pudo recalcular ${nombreDe(accounts)}:`, err.message);
           }
-          progress.tick(1, { ok: false });
-          return quotaHit ? { account, quotaHit: true } : { account, failed: true };
+          progress.tick(accounts.length, { ok: false });
+          return { outcomes: [], results: 0 };
         }
-      }, `@${account}`)
+      }, nombreDe(accounts))
     )
   );
 
@@ -386,17 +527,24 @@ async function refreshStaleAccountStatsFor(plataforma, { maxPerCycle = MAX_ACCOU
   let resultsConsumed = 0;
   let followersChecked = 0;
   let postsUpdated = 0;
+  let sinRespuesta = 0;
   const recalculatedAccounts = [];
 
   for (const outcome of settled) {
-    const r = outcome.status === 'fulfilled' ? outcome.value : null;
-    if (!r || r.skipped || r.quotaHit || r.failed) continue;
-    recalculated += 1;
-    if (r.result.attemptOnly) attemptsOnly += 1;
-    resultsConsumed += r.result.fetched;
-    followersChecked += r.result.followersChecked;
-    postsUpdated += r.result.postsUpdated;
-    recalculatedAccounts.push(r.account);
+    const hecho = outcome.status === 'fulfilled' ? outcome.value : null;
+    if (!hecho) continue;
+    resultsConsumed += hecho.results;
+    for (const { account, result, pending, marked } of hecho.outcomes) {
+      if (pending) sinRespuesta += 1;
+      if (!result) continue;
+      recalculated += 1;
+      if (result.attemptOnly) attemptsOnly += 1;
+      followersChecked += result.followersChecked;
+      postsUpdated += result.postsUpdated;
+      // Una que quedó con la marca por no venir dos veces no trajo métricas:
+      // el refresco de este ciclo no la saltea.
+      if (!marked) recalculatedAccounts.push(account);
+    }
   }
 
   // Resumen de la fase para la pantalla (src/monitoringProgress.js).
@@ -409,7 +557,9 @@ async function refreshStaleAccountStatsFor(plataforma, { maxPerCycle = MAX_ACCOU
 
   console.log(
     `[accountStats] (${plataforma}) ${activity.length} cuentas con posteos: ${recalculated}/${toProcess.length} recalculadas` +
+      (porLotes ? ` en ${tandas.length} ${tandas.length === 1 ? 'lote' : 'lotes'} de perfiles` : '') +
       (attemptsOnly > 0 ? ` (${attemptsOnly} sin datos suficientes: solo quedó la marca del intento)` : '') +
+      (sinRespuesta > 0 ? `, ${sinRespuesta} no vinieron en la respuesta y siguen en la cola` : '') +
       `, ${upToDate} al día` +
       (deferred > 0 ? `, ${deferred} quedan para el próximo ciclo (tope ${maxPerCycle})` : '') +
       `; ${resultsConsumed} resultados consumidos, ${followersChecked} consultas de seguidores, ` +
@@ -609,13 +759,17 @@ module.exports = {
   BENCHMARK_MIN_POSTS,
   BENCHMARK_MAX_AGE_DAYS,
   BENCHMARK_RECALC_DAYS,
+  BENCHMARK_MODE,
+  BENCHMARK_PROFILES_PER_RUN,
   MAX_ACCOUNTS_PER_CYCLE,
   REACH_RULE,
   median,
   benchmarkPlatformIds,
   buildAccountUniverse,
   selectAccountsForRecalc,
+  usesProfiles,
   computeAccountStats,
+  computeAccountStatsBatch,
   refreshStaleAccountStats,
   buildAccountStatsMap,
   classifyPostAgainstBenchmark,

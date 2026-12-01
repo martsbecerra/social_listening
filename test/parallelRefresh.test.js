@@ -26,6 +26,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sl-parallel-refresh-'));
 process.env.MONITORING_DB_PATH = path.join(tmp, 'monitoring.db');
 process.env.MONITORING_CONFIG_PATH = path.join(tmp, 'monitoring.json');
 process.env.MONITORING_X_CONFIG_PATH = path.join(tmp, 'monitoring-x.json');
+// El benchmark de este test es el camino por cuenta (scrapeAccount); el de
+// perfiles, que es el default, está en test/benchmarkPerfiles.test.js.
+process.env.BENCHMARK_MODE = 'posteos';
 fs.writeFileSync(process.env.MONITORING_CONFIG_PATH, JSON.stringify({ instagram: { accounts: [], keywords: [] } }, null, 2) + '\n');
 
 const { describe, test } = require('node:test');

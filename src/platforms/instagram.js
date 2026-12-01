@@ -20,10 +20,13 @@
 // expone solo si el proveedor sabe buscar: el orquestador decide por
 // `typeof platform.scrapeSearch === 'function'`, no por el nombre del actor.
 //
-// Única excepción al "un proveedor por IG_ACTOR": fetchPostDetails (detalle
-// de posteos sueltos, para completar los resultados de búsqueda que llegan
-// sin caption) va SIEMPRE por instagramApify.js, que cobra por resultado y
-// acepta varias URLs en un run (0,0023 por posteo contra 0,005 de apidojo).
+// Dos excepciones al "un proveedor por IG_ACTOR", que van SIEMPRE por
+// instagramApify.js (cobra por resultado y acepta varias URLs en un run):
+//   - fetchPostDetails, el detalle de posteos sueltos para completar los
+//     resultados de búsqueda que llegan sin caption (0,0023 por posteo contra
+//     0,005 de apidojo);
+//   - fetchProfiles, los perfiles del benchmark (0,0023 por cuenta contra
+//     0,0075 de la consulta de perfil de apidojo; ver src/benchmarkMode.js).
 // ==========================================================================
 
 const { resolveIgActor } = require('./igActor');
@@ -73,6 +76,8 @@ const adapter = {
   fetchAccountFollowers: (username) => provider.fetchAccountFollowers(username),
   // Siempre el actor oficial, con cualquier IG_ACTOR (ver el encabezado).
   fetchPostDetails: (urls) => PROVIDERS.apify.fetchPostDetails(urls),
+  // Igual: los perfiles del benchmark (BENCHMARK_MODE=details).
+  fetchProfiles: (accounts) => PROVIDERS.apify.fetchProfiles(accounts),
   /**
    * Qué métricas expone esta plataforma, para que el frontend arme las
    * columnas leyendo de acá en vez de hardcodearlas, y para que el

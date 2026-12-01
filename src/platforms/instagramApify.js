@@ -12,9 +12,10 @@
 // items de error no_items / not_found) y no ofrece búsqueda por palabra
 // clave: por eso no exporta scrapeSearch.
 //
-// fetchPostDetails (detalle de posteos sueltos por URL) es la única función
-// de este archivo que se usa también con IG_ACTOR=apidojo: la fachada la
-// expone siempre desde acá (ver instagram.js).
+// fetchPostDetails (detalle de posteos sueltos por URL) y fetchProfiles
+// (perfiles, para el benchmark) son las dos funciones de este archivo que se
+// usan también con IG_ACTOR=apidojo: la fachada las expone siempre desde acá
+// (ver instagram.js).
 //
 // NOTA sobre nombres de campos: igual que en src/apify.js, los nombres que
 // devuelve el actor pueden variar según la versión (ver README). Si algo
@@ -25,6 +26,13 @@ const { runActorSync, isQuotaExceededError } = require('../apify');
 
 const PROVIDER_ID = 'apify';
 const ACTOR_ID = 'apify~instagram-scraper';
+// Tope del run de perfiles en Apify (viaja en el POST: lo corta Apify y deja
+// lo que alcanzó a traer). Menor que APIFY_CALL_TIMEOUT_MS (300 s): que el
+// run termine antes de que se deje de esperarlo.
+const PROFILES_RUN_TIMEOUT_SECS = 240;
+// Lo que el actor responde cuando la cuenta no existe o no muestra nada: es
+// una respuesta, no un fallo.
+const EMPTY_PROFILE_ERRORS = ['not_found', 'no_items'];
 
 function buildProfileUrl(username) {
   return `https://www.instagram.com/${username}/`;
@@ -40,9 +48,9 @@ function buildHashtagUrl(tag) {
  * platforms/errors.js); acá queda el respaldo por texto para la cuota, por
  * si el error llegara por otro camino sin código.
  */
-async function runActor(input) {
+async function runActor(input, options = {}) {
   try {
-    return await runActorSync(input, { actorId: ACTOR_ID, plataforma: 'instagram' });
+    return await runActorSync(input, { ...options, actorId: ACTOR_ID, plataforma: 'instagram' });
   } catch (err) {
     if (err && !err.code && isQuotaExceededError(err)) err.code = 'QUOTA_EXCEEDED';
     throw err;
@@ -263,6 +271,90 @@ async function fetchPostDetails(urls) {
     .map((raw) => normalizePost(raw, { account: null, sourceType: 'search' }));
 }
 
+/** Nombre de usuario de una URL de perfil, en minúsculas; null si no lo es. */
+function usernameOfProfileUrl(url) {
+  const m = /^https?:[/][/](?:www[.])?instagram[.]com[/]([A-Za-z0-9._]+)[/]?(?:[?#].*)?$/i.exec(String(url || '').trim());
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** De qué cuenta PEDIDA es un item de perfil: por la URL con la que se lo pidió y, de respaldo, por su nombre. */
+function requestedAccountOf(raw, pedidas) {
+  const candidatas = [usernameOfProfileUrl(raw.inputUrl), usernameOfProfileUrl(raw.url), String(raw.username || '').trim().toLowerCase()];
+  return candidatas.find((c) => c && pedidas.has(c)) || null;
+}
+
+/** Un item de perfil, en la forma que usa el benchmark (ver fetchProfiles). */
+function profileOf(raw, account) {
+  if (raw.error) {
+    return { status: EMPTY_PROFILE_ERRORS.includes(String(raw.error)) ? 'vacia' : 'incompleta', followers: null, posts: [] };
+  }
+  const n = raw.followersCount === null || raw.followersCount === undefined ? NaN : Number(raw.followersCount);
+  const followers = Number.isFinite(n) && n >= 0 ? n : null;
+  const posts = (Array.isArray(raw.latestPosts) ? raw.latestPosts : [])
+    .filter((p) => p && !p.error && (p.id || p.shortCode))
+    .map((p) => normalizePost(p, { account, sourceType: 'account' }));
+  if (posts.length > 0) return { status: 'ok', followers, posts };
+  if (raw.private === true) return { status: 'vacia', followers, posts };
+  return { status: Number(raw.postsCount) > 0 ? 'incompleta' : 'vacia', followers, posts };
+}
+
+const PROFILE_RANK = { incompleta: 0, vacia: 1, ok: 2 };
+
+/**
+ * Perfiles de varias cuentas en UN solo run (resultsType 'details'), para el
+ * benchmark (src/accountStats.js, BENCHMARK_MODE=details). Va SIEMPRE por
+ * este actor, con cualquier IG_ACTOR: cada perfil es un resultado (0,0023 en
+ * Starter) y trae los seguidores y las últimas 12 publicaciones con sus
+ * números (contra 0,0075 de la consulta de perfil de apidojo, 15 posteos).
+ *
+ * Flujo asincrónico: el id del run queda en apify_calls y, si Apify corta el
+ * run, se usa lo que alcanzó a traer (`parcial: true`). Tira si el run falla
+ * sin dejar nada, con el mismo `code` de siempre (cuota, clave…).
+ *
+ * `status` de cada cuenta:
+ *   - 'ok'         trajo publicaciones (y los seguidores).
+ *   - 'vacia'      no existe, es privada o no publicó nada.
+ *   - 'incompleta' el perfil dice que tiene publicaciones y no vino ninguna,
+ *                  o el item es un error que no dice nada de la cuenta.
+ * Una cuenta que no está en `profiles` no vino en la respuesta.
+ * @param {string[]} accounts
+ * @returns {Promise<{ profiles: Map<string, { status: string, followers: number|null, posts: object[] }>, parcial: boolean, results: number }>}
+ *   `profiles`, por cuenta en minúsculas; `results`, lo que cobra el actor.
+ */
+async function fetchProfiles(accounts) {
+  const pedidas = new Map();
+  for (const account of Array.isArray(accounts) ? accounts : []) {
+    const name = String(account || '').trim();
+    if (name && !pedidas.has(name.toLowerCase())) pedidas.set(name.toLowerCase(), name);
+  }
+  if (pedidas.size === 0) return { profiles: new Map(), parcial: false, results: 0 };
+
+  let items;
+  let parcial = false;
+  try {
+    items = await runActor(
+      { directUrls: [...pedidas.values()].map(buildProfileUrl), resultsType: 'details', resultsLimit: 1 },
+      { asincronico: true, runTimeoutSecs: PROFILES_RUN_TIMEOUT_SECS }
+    );
+  } catch (err) {
+    // Apify cortó el run: lo que dejó se cobró, que no se pierda.
+    if (!(err && Array.isArray(err.partialItems) && err.partialItems.length > 0)) throw err;
+    items = err.partialItems;
+    parcial = true;
+  }
+
+  const list = Array.isArray(items) ? items : [];
+  const profiles = new Map();
+  for (const raw of list) {
+    const key = raw && typeof raw === 'object' ? requestedAccountOf(raw, pedidas) : null;
+    if (!key) continue;
+    const profile = profileOf(raw, pedidas.get(key));
+    const previo = profiles.get(key);
+    if (!previo || PROFILE_RANK[profile.status] > PROFILE_RANK[previo.status]) profiles.set(key, profile);
+  }
+  return { profiles, parcial, results: list.length };
+}
+
 module.exports = {
   id: PROVIDER_ID,
   ACTOR_ID,
@@ -277,4 +369,5 @@ module.exports = {
   pickImageUrl,
   fetchAccountFollowers,
   fetchPostDetails,
+  fetchProfiles,
 };
