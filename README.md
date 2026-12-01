@@ -114,6 +114,7 @@ social_listening_app/
 │   ├── keepAwake.js          # Windows: lanza scripts/keep-awake.ps1 para que la máquina no se suspenda.
 │   ├── httpSecurity.js       # Seguridad HTTP: helmet con la CSP, no-store en /api, trust proxy, el manejador de errores y los handlers del proceso.
 │   ├── rateLimits.js         # Límite de pedidos (express-rate-limit): general, sondeo, fotos, resumen, gasto y rechazados.
+│   ├── filtroBarato.js       # Filtro previo de las búsquedas con un modelo barato: solo aparta lo que con seguridad no interesa, con auditoría.
 │   ├── clasificadorFoto.js   # La foto de respaldo del clasificador: cuándo (texto útil < 40), el tope por ciclo y su config.
 │   ├── exclusionesRoutes.js  # Cuentas excluidas: GET (lector), POST y DELETE (operador).
 │   ├── healthRoutes.js       # GET /health (sin sesión ni límite): el chequeo de Railway.
@@ -2818,6 +2819,37 @@ lectura los renueva) y las cobra a un décimo.
 - Los precios de Anthropic de `src/llm/estimateCost.js` (solo se usan con
   `LLM_PROVIDER=anthropic`; OpenRouter informa lo que cobró) quedaron al día
   el 30/11/2026.
+
+### Filtro previo de las búsquedas (diciembre 2026)
+
+Entre el 60 y el 70 % de lo que traen las búsquedas no tiene que ver con Jorge
+Macri ni con la Ciudad, y cada publicación cuesta una clasificación entera
+(unos US$ 0,0033 con caché). `src/filtroBarato.js` lee el mismo mensaje con
+un modelo más barato (`FILTRO_MODELO`, Haiku 5.5: unos US$ 0,00011) y contesta
+solo `descartar` (es seguro que no interesa) o `pasar`. Nunca decide que algo
+es relevante: lo que pasa lo clasifica el modelo de siempre. Ante la duda, o si
+la llamada falla, tarda, se corta o no se entiende, pasa. Cinco fallas
+seguidas lo apagan por lo que queda de esa corrida.
+
+- **Qué va directo al clasificador:** lo que llega al piso del alcance, lo que
+  nombra a Jorge Macri, lo que no trae sus métricas y lo que tiene poco o
+  ningún texto (el de la foto de respaldo). Solo mira resultados de búsqueda
+  de Instagram, en el ciclo: el backfill, `scripts/reclasificar-corrida.js` y
+  X no lo usan.
+- **Cada descarte** queda en `search_seen` como los del clasificador
+  (`descartado`), con motivo "filtro: …", su costo y su línea de log.
+- **Auditoría:** `FILTRO_AUDITORIA_PCT` (10) % de los descartes, elegidos por
+  el id, los clasifica igual el modelo de siempre; si eran relevantes se
+  guardan y el log los marca "RESCATADO". La tabla 6 de `npm run gastos` dice
+  cuántas revisó, descartó y rescató, qué parte de las buenas se pierde, lo que
+  costó y lo que ahorró.
+- **Interruptor:** `FILTRO_BARATO=1` lo enciende; por defecto está apagado.
+  `search_seen.filtro` guarda qué hizo con cada una (directa | paso | descarto
+  | auditado | rescatado | sin_veredicto | fallo).
+- **Lo medido (30/11/2026):** dos pasadas sobre 1.022 ya decididas: 0 de 381
+  relevantes perdidas, 557 y 552 de 641 no relevantes descartadas. A ciegas,
+  sobre otras 624 relevantes: 2 descartadas, las dos nombraban a Jorge Macri
+  (de ahí que hoy vayan directo). La medida de verdad es la auditoría.
 
 ## ⚠️ Nota sobre los nombres de campos de Apify
 
