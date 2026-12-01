@@ -12,6 +12,12 @@
 // análisis y el costo de LLM no es el cuello de botella (Apify sí). Si esas
 // variables siguen en el .env, warnObsoleteModelVars avisa al arrancar.
 //
+// Una excepción desde diciembre 2026: el primer filtro de los resultados de
+// búsqueda (src/filtroBarato.js), que solo aparta lo que con seguridad no
+// interesa y va apagado por defecto, tiene su propio modelo, barato
+// (FILTRO_MODELO, getFilterModel). Lo que decide si algo es relevante, su
+// tono y su tema sigue siendo el único modelo de arriba.
+//
 // La regla es que cambiar LLM_PROVIDER NO cambia qué modelo se usa: es el
 // mismo modelo, sólo cambia el formato del identificador según el proveedor
 // (OpenRouter prefija con "anthropic/"). Los defaults mantienen ese mapeo 1:1.
@@ -33,6 +39,12 @@ const DEFAULT_MODELS = {
 const MODEL_ENV_KEYS = {
   anthropic: 'CLAUDE_MODEL',
   openrouter: 'OPENROUTER_MODEL',
+};
+
+/** El modelo del primer filtro (FILTRO_MODELO lo pisa), el mismo en los dos formatos. */
+const DEFAULT_FILTER_MODELS = {
+  anthropic: 'claude-haiku-5-5',
+  openrouter: 'anthropic/claude-haiku-5.5',
 };
 
 /** Variables del modelo clasificador que ya no existe: se ignoran con aviso. */
@@ -77,6 +89,11 @@ function getAnalysisModel(provider = getLlmProvider()) {
   return fromEnv || DEFAULT_MODELS[provider];
 }
 
+/** El modelo del primer filtro de los resultados de búsqueda (src/filtroBarato.js). */
+function getFilterModel(provider = getLlmProvider()) {
+  return (process.env.FILTRO_MODELO || '').trim() || DEFAULT_FILTER_MODELS[provider];
+}
+
 /**
  * Avisa (una vez, al arrancar) si el .env todavía tiene las variables del
  * modelo clasificador que se eliminó. No abortan el arranque: no hay
@@ -106,9 +123,11 @@ module.exports = {
   getLlmProvider,
   getProviderLabel,
   getAnalysisModel,
+  getFilterModel,
   warnObsoleteModelVars,
   requiredLlmEnvKeys,
   VALID_PROVIDERS,
   DEFAULT_MODELS,
+  DEFAULT_FILTER_MODELS,
   OBSOLETE_MODEL_ENV_KEYS,
 };

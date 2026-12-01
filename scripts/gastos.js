@@ -14,7 +14,10 @@
 //   4. total del período en Apify;
 //   5. el modelo (llm_calls, desde noviembre 2026): por corrida y por uso,
 //      las llamadas, los tokens de entrada, qué parte se leyó de caché, los de
-//      salida y lo que costó.
+//      salida y lo que costó;
+//   6. el filtro previo (src/filtroBarato.js, desde diciembre 2026): cuántas
+//      revisó, descartó y auditó, qué parte de las buenas se pierde según la
+//      auditoría, lo que costó y lo que ahorró.
 // Lee apify_calls, llm_calls y monitoring_runs en data/monitoring.db ABIERTA EN SOLO
 // LECTURA: se puede correr con la app andando, nunca escribe ni llama a
 // Apify. Período: desde --desde "AAAA-MM-DD HH:MM" (hora de Argentina)
@@ -319,13 +322,14 @@ function acumularModelo(a, row) {
 // Cómo se llama cada uso de llm_calls (el schema del pedido, o 'texto').
 const USO_LABEL = {
   clasificacion_posteo: 'clasificación',
+  filtro_posteo: 'filtro previo',
   tanda_instagram: 'análisis: tandas',
   sintesis_instagram: 'análisis: síntesis',
   ubicacion_reclamos: 'reproceso geográfico',
   texto: 'texto (reclamos, importador)',
 };
 // Las fases que explican mejor que el uso de quién es el gasto.
-const FASE_MODELO_LABEL = { backfill: 'backfill', reclasificacion: 'reclasificación' };
+const FASE_MODELO_LABEL = { backfill: 'backfill', reclasificacion: 'reclasificación', auditoria: 'auditoría del filtro' };
 
 /**
  * Lo que gastó el modelo en el período (llm_calls, por `at`): por corrida,
@@ -352,6 +356,66 @@ function leerModelo(db, desdeIso) {
     acumularModelo(porUso.get(nombre), row);
   }
   return { hay: true, porCorrida: [...porCorrida.values()].sort((a, b) => a.id - b.id), porUso: [...porUso.values()].sort((a, b) => b.usd - a.usd || a.uso.localeCompare(b.uso)), total, sinCorrida };
+}
+
+/**
+ * Lo que hizo el filtro previo en el período (search_seen.filtro, por
+ * first_seen_at; el costo, de llm_calls por `at`). `hay` es false con una base
+ * anterior a la columna o si no vio ninguna publicación.
+ *   - descartadas: las que el filtro dijo que no, auditadas o no.
+ *   - tasa: rescatadas / auditadas (las que tuvieron veredicto); null sin
+ *     auditadas. techo: lo más que puede ser con 95 % de confianza cuando no
+ *     se rescató ninguna (3 / auditadas).
+ *   - perdidas: tasa × descartes que no se auditaron, estimadas. buenas: lo
+ *     guardado en el período por las búsquedas.
+ *   - ahorro: descartes sin auditar × lo que costó en promedio una
+ *     clasificación del período, menos lo que costaron el filtro y la auditoría.
+ */
+function leerFiltro(db, desdeIso) {
+  if (!columnasDe(db, 'search_seen').includes('filtro')) return { hay: false };
+  const porMarca = {};
+  for (const r of db.prepare('SELECT filtro, COUNT(*) AS n FROM search_seen WHERE first_seen_at >= ? AND filtro IS NOT NULL GROUP BY filtro').all(desdeIso)) porMarca[r.filtro] = Number(r.n) || 0;
+  if (Object.keys(porMarca).length === 0) return { hay: false };
+  const n = (marca) => porMarca[marca] || 0;
+  const auditadas = n('auditado') + n('rescatado');
+  const descartadas = n('descarto') + auditadas + n('sin_veredicto');
+  const sinAuditar = n('descarto');
+  const tasa = auditadas > 0 ? n('rescatado') / auditadas : null;
+  const buenas = Number(db.prepare("SELECT COUNT(*) AS n FROM search_seen WHERE first_seen_at >= ? AND outcome = 'guardado'").get(desdeIso).n) || 0;
+  const costo = { filtro: 0, auditoria: 0, clasificacion: null };
+  if (columnasDe(db, 'llm_calls').length > 0) {
+    for (const r of db.prepare("SELECT fase, SUM(usd) AS usd, COUNT(CASE WHEN ok = 1 AND usd IS NOT NULL THEN 1 END) AS n FROM llm_calls WHERE at >= ? AND fase IN ('filtro', 'auditoria', 'clasificacion') GROUP BY fase").all(desdeIso)) {
+      if (r.fase === 'clasificacion') costo.clasificacion = r.n > 0 ? Number(r.usd) / Number(r.n) : null;
+      else costo[r.fase] = Number(r.usd) || 0;
+    }
+  }
+  const rescatados = db
+    .prepare("SELECT url, motivo FROM search_seen WHERE first_seen_at >= ? AND filtro = 'rescatado' ORDER BY first_seen_at DESC LIMIT 5")
+    .all(desdeIso)
+    .map((r) => ({ url: r.url, motivo: r.motivo }));
+  const perdidas = tasa == null ? null : tasa * sinAuditar;
+  return {
+    hay: true,
+    directas: n('directa'),
+    revisadas: descartadas + n('paso'),
+    pasan: n('paso'),
+    descartadas,
+    sinAuditar,
+    auditadas,
+    rescatadas: n('rescatado'),
+    sinVeredicto: n('sin_veredicto'),
+    fallas: n('fallo'),
+    tasa,
+    techo: auditadas > 0 && n('rescatado') === 0 ? Math.min(1, 3 / auditadas) : null,
+    buenas,
+    perdidas,
+    pctPerdidas: perdidas == null || perdidas + buenas === 0 ? null : perdidas / (perdidas + buenas),
+    usdFiltro: costo.filtro,
+    usdAuditoria: costo.auditoria,
+    usdClasificacion: costo.clasificacion,
+    ahorro: costo.clasificacion == null ? null : sinAuditar * costo.clasificacion - costo.filtro - costo.auditoria,
+    rescatados,
+  };
 }
 
 /**
@@ -481,6 +545,7 @@ function buildReport({ dbPath = process.env.MONITORING_DB_PATH || DEFAULT_DB_PAT
         .sort((a, b) => b.usdEst - a.usdEst || b.calls - a.calls || b.nuevos - a.nuevos || a.termino.localeCompare(b.termino)),
       rendimiento: { completo: rendimiento.completo, total: rendimiento.total },
       modelo: leerModelo(db, desdeIso),
+      filtro: leerFiltro(db, desdeIso),
       total: { ...cerrar(total), porFase: cerrarPorFase(total.porFase) },
       fueraDeCorridas: cerrar(fueraDeCorridas),
       deCorridasPrevias: cerrar(deCorridasPrevias),
@@ -676,6 +741,40 @@ function tablaModelo(r) {
   return out;
 }
 
+/** "1,4 %" (una decimal, para porcentajes chicos). */
+const pct = (x) => `${(x * 100).toFixed(1).replace('.', ',')} %`;
+
+function tablaFiltro(r) {
+  const f = r.filtro;
+  const out = ['== 6. Filtro previo de las búsquedas'];
+  if (!f.hay) {
+    out.push('  (sin publicaciones por el filtro en el período)');
+    return out;
+  }
+  const fila = (nombre, valor, nota = '') => '  ' + celda(nombre, 26) + celda(valor, 8, true) + (nota ? `  ${nota}` : '');
+  out.push(fila('revisadas', f.revisadas, `${f.pasan} siguieron al clasificador`));
+  out.push(fila('directas al clasificador', f.directas, 'piso, lo nombra, sin métricas o texto'));
+  out.push(fila('descartadas', f.descartadas, f.revisadas > 0 ? `${pct(f.descartadas / f.revisadas)} de las revisadas` : ''));
+  out.push(fila('  auditadas', f.auditadas, f.sinVeredicto > 0 ? `y ${f.sinVeredicto} sin veredicto (falló el clasificador)` : ''));
+  out.push(fila('  rescatadas', f.rescatadas, 'el filtro las descartaba y eran relevantes'));
+  if (f.fallas > 0) out.push(fila('fallas del filtro', f.fallas, 'siguieron al clasificador'));
+  if (f.auditadas === 0) out.push('  Sin descartes auditados no se puede estimar cuántas buenas se pierden.');
+  else if (f.rescatadas === 0) {
+    out.push(`  Buenas perdidas: ninguna entre ${f.auditadas} ${f.auditadas === 1 ? 'auditada' : 'auditadas'}; con 95 % de confianza, menos del`);
+    out.push(`  ${pct(f.techo)} de los descartes.`);
+  } else {
+    out.push(`  Buenas perdidas (estimado): unas ${Math.round(f.perdidas)} de los ${f.sinAuditar} descartes sin auditar`);
+    out.push(`  (${pct(f.tasa)} de lo auditado); ${pct(f.pctPerdidas)} de las relevantes del período.`);
+  }
+  out.push(`  Costo: filtro US$ ${usd(f.usdFiltro)} · auditoría US$ ${usd(f.usdAuditoria)}${f.ahorro == null ? '' : ` · ahorro neto US$ ${usd(f.ahorro)}`}`);
+  if (f.usdClasificacion != null) out.push(`  (una clasificación costó en promedio US$ ${f.usdClasificacion.toFixed(5)})`);
+  for (const x of f.rescatados) {
+    out.push(`  rescatada: ${recortar(x.url || '(sin link)', 66)}`);
+    if (x.motivo) out.push(`    ${recortar(x.motivo, 74)}`);
+  }
+  return out;
+}
+
 const NOTAS = [
   'Notas: USD est. = tarifa del actor al registrar la llamada. USD real = lo que',
   'Apify asentó por run (actor apidojo); el detalle (apify/instagram-scraper) se',
@@ -701,6 +800,8 @@ function render(r) {
     ...tablaTotal(r),
     '',
     ...tablaModelo(r),
+    '',
+    ...tablaFiltro(r),
     '',
     ...NOTAS,
   ];
@@ -752,6 +853,7 @@ module.exports = {
   faseDe,
   leerRendimiento,
   leerModelo,
+  leerFiltro,
   buildReport,
   render,
 };

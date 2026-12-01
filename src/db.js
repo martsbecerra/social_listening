@@ -730,33 +730,43 @@ db.exec(`
 // (lo que costó esa clasificación, estimado), run_id (la corrida que lo
 // decidió) y terminos (JSON: todos los términos que lo trajeron; el primero
 // es `term`, el del motivo).
+// filtro (diciembre 2026, src/filtroBarato.js): qué hizo el primer filtro con
+// él: directa | paso | descarto | auditado | rescatado | sin_veredicto | fallo;
+// NULL si no pasó por el filtro (apagado, o una fila anterior).
 const searchSeenColumns = db.prepare('PRAGMA table_info(search_seen)').all().map((c) => c.name);
-for (const [col, type] of [['posted_at', 'TEXT'], ['motivo', 'TEXT'], ['llm_usd', 'REAL'], ['run_id', 'INTEGER'], ['terminos', 'TEXT']]) {
+for (const [col, type] of [['posted_at', 'TEXT'], ['motivo', 'TEXT'], ['llm_usd', 'REAL'], ['run_id', 'INTEGER'], ['terminos', 'TEXT'], ['filtro', 'TEXT']]) {
   if (!searchSeenColumns.includes(col)) db.exec(`ALTER TABLE search_seen ADD COLUMN ${col} ${type}`);
 }
 const getSearchSeenStmt = db.prepare(`
   SELECT post_id AS postId, plataforma, url, term, outcome, first_seen_at AS firstSeenAt,
-         posted_at AS postedAt, motivo, llm_usd AS llmUsd, run_id AS runId, terminos
+         posted_at AS postedAt, motivo, llm_usd AS llmUsd, run_id AS runId, terminos, filtro
   FROM search_seen WHERE post_id = ? AND plataforma = ?
 `);
 // first_seen_at no se pisa: es la fecha de la primera decisión, la que
 // cuenta para la purga. `term` tampoco (es el del motivo). Lo demás se
 // completa si llega: un dato nuevo pisa, uno ausente conserva el guardado.
 const markSearchSeenStmt = db.prepare(`
-  INSERT INTO search_seen (post_id, plataforma, url, term, outcome, first_seen_at, posted_at, motivo, llm_usd, run_id, terminos)
-  VALUES (@postId, @plataforma, @url, @term, @outcome, @firstSeenAt, @postedAt, @motivo, @llmUsd, @runId, @terminos)
+  INSERT INTO search_seen (post_id, plataforma, url, term, outcome, first_seen_at, posted_at, motivo, llm_usd, run_id, terminos, filtro)
+  VALUES (@postId, @plataforma, @url, @term, @outcome, @firstSeenAt, @postedAt, @motivo, @llmUsd, @runId, @terminos, @filtro)
   ON CONFLICT(post_id, plataforma) DO UPDATE SET
     outcome = excluded.outcome,
     posted_at = COALESCE(excluded.posted_at, posted_at),
     motivo = COALESCE(excluded.motivo, motivo),
     llm_usd = COALESCE(excluded.llm_usd, llm_usd),
     run_id = COALESCE(excluded.run_id, run_id),
-    terminos = COALESCE(excluded.terminos, terminos)
+    terminos = COALESCE(excluded.terminos, terminos),
+    filtro = COALESCE(excluded.filtro, filtro)
 `);
 const setSearchSeenTermsStmt = db.prepare('UPDATE search_seen SET terminos = @terminos WHERE post_id = @postId AND plataforma = @plataforma');
 const purgeSearchSeenStmt = db.prepare('DELETE FROM search_seen WHERE first_seen_at < ?');
-// Lo que decidió el clasificador en una corrida (para la línea de costo del ciclo).
-const sumSearchSeenByRunStmt = db.prepare('SELECT COUNT(*) AS n, SUM(llm_usd) AS usd FROM search_seen WHERE run_id = ?');
+// Lo que decidió el clasificador en una corrida (para la línea de costo del
+// ciclo). Lo que descartó el primer filtro no llegó al clasificador: no cuenta
+// en n; su costo (el del filtro) sí está en usd.
+const sumSearchSeenByRunStmt = db.prepare(
+  "SELECT COUNT(CASE WHEN filtro IS NULL OR filtro <> 'descarto' THEN 1 END) AS n, SUM(llm_usd) AS usd FROM search_seen WHERE run_id = ?"
+);
+// Lo que hizo el primer filtro en una corrida, por marca.
+const countFiltroByRunStmt = db.prepare('SELECT filtro, COUNT(*) AS n FROM search_seen WHERE run_id = ? AND filtro IS NOT NULL GROUP BY filtro');
 
 // Cuentas excluidas (noviembre 2026, rama clasificacion-foto-y-exclusiones):
 // sus publicaciones se descartan antes de llegar al modelo (y, si la
@@ -891,6 +901,8 @@ const sumLlmCallsByRunStmt = db.prepare(`
          SUM(CASE WHEN con_cache = 1 AND ok = 1 THEN 1 ELSE 0 END) AS conCache
   FROM llm_calls WHERE run_id = ? AND fase = 'clasificacion'
 `);
+// Lo que costó el primer filtro en una corrida (todas sus llamadas, también las fallidas).
+const sumFiltroUsdByRunStmt = db.prepare("SELECT SUM(usd) AS usd FROM llm_calls WHERE run_id = ? AND fase = 'filtro'");
 // Una fila por ciclo (cron o "Actualizar ahora"); los totales se completan
 // al terminar sumando las filas de apify_calls con ese run_id.
 db.exec(`
@@ -3089,7 +3101,7 @@ function isSearchSeen(postId, plataforma) {
  * cambia el outcome, completa lo que llegue (fecha de publicación, motivo,
  * costo, corrida) y SUMA los términos; nunca pisa first_seen_at ni `term`.
  */
-function markSearchSeen({ postId, plataforma, url = null, term = null, outcome, firstSeenAt, postedAt = null, motivo = null, llmUsd = null, runId = null, terminos = null }) {
+function markSearchSeen({ postId, plataforma, url = null, term = null, outcome, firstSeenAt, postedAt = null, motivo = null, llmUsd = null, runId = null, terminos = null, filtro = null }) {
   requirePlataforma(plataforma, 'markSearchSeen');
   const previo = getSearchSeenStmt.get(String(postId), plataforma);
   const lista = mergeSearchTerms(previo && previo.term ? [previo.term] : [], previo ? parseSearchTerms(previo.terminos) : [], term ? [term] : [], terminos);
@@ -3106,6 +3118,7 @@ function markSearchSeen({ postId, plataforma, url = null, term = null, outcome, 
     llmUsd: llmUsd != null && Number.isFinite(usd) ? usd : null,
     runId: runId == null ? null : Number(runId),
     terminos: lista.length > 0 ? JSON.stringify(lista) : null,
+    filtro: filtro || null,
   });
 }
 
@@ -3155,6 +3168,21 @@ function sumLlmCallsByRun(runId) {
   const row = sumLlmCallsByRunStmt.get(Number(runId));
   const num = (v) => Number(v) || 0;
   return { n: num(row.n), fallidas: num(row.fallidas), usd: row.usd == null ? null : Number(row.usd), entrada: num(row.entrada), leidos: num(row.leidos), escritos: num(row.escritos), conCache: num(row.conCache) };
+}
+
+/**
+ * Lo que hizo el primer filtro (src/filtroBarato.js) en esa corrida, de todas
+ * sus redes: cuántas publicaciones con cada marca y lo que costó; null si no
+ * vio ninguna.
+ * @returns {{ porMarca: Object<string, number>, usd: number|null } | null}
+ */
+function sumFiltroByRun(runId) {
+  if (runId == null) return null;
+  const porMarca = {};
+  for (const row of countFiltroByRunStmt.all(Number(runId))) porMarca[row.filtro] = Number(row.n) || 0;
+  if (Object.keys(porMarca).length === 0) return null;
+  const row = sumFiltroUsdByRunStmt.get(Number(runId));
+  return { porMarca, usd: row && row.usd != null ? Number(row.usd) : null };
 }
 
 /** Borra los vistos anteriores a olderThanIso. @returns {number} filas borradas */
@@ -4179,6 +4207,7 @@ module.exports = {
   markApifyCallLost,
   lastSearchCallsForTerm,
   sumSearchSeenByRun,
+  sumFiltroByRun,
   insertLlmCall,
   sumLlmCallsByRun,
   listFailedCallsWithoutRun,

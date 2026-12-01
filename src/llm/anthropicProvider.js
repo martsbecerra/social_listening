@@ -41,8 +41,9 @@ function parseTextContent(message) {
   }
 }
 
-async function requestStructuredAnalysis({ system, userPrompt, schema, maxTokens = 8000, timeoutMs, images = null, cache = null }) {
-  const model = getAnalysisModel('anthropic');
+async function requestStructuredAnalysis({ system, userPrompt, schema, model: modelOverride, maxTokens = 8000, timeoutMs, images = null, cache = null }) {
+  // Como en OpenRouter: quien llama puede elegir el modelo (src/filtroBarato.js).
+  const model = (modelOverride || '').trim() || getAnalysisModel('anthropic');
 
   const requestParams = {
     model,

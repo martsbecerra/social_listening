@@ -462,7 +462,8 @@ Rama `costo-modelo`. Tests: `llmCache`, `llmUsage` y `llmRegistro` (todos
   `search_seen.llm_usd` es el costo de la ÚLTIMA decisión de cada publicación;
   el de cada intento está acá (la reclasificación del 25/11 pisó cuatro:
   US$ 0,056 que solo aparecían en OpenRouter).
-- `db.sumLlmCallsByRun` (solo fase `clasificacion`) alimenta la línea de costo
+- `db.sumLlmCallsByRun` (solo fase `clasificacion`; el filtro previo y su
+  auditoría tienen la suya) alimenta la línea de costo
   del ciclo ("· N % de la entrada leída de caché"); `npm run gastos` suma la
   tabla 5, por corrida y por uso.
 - **Lo medido** (30/11/2026, 30 publicaciones): US$ 0,0144 sin caché y 0,0033
@@ -470,6 +471,44 @@ Rama `costo-modelo`. Tests: `llmCache`, `llmUsage` y `llmRegistro` (todos
   schema incluido); ninguna decisión distinta. En el análisis ahorra un
   10 % de la tanda que lo lee (con dos, un 3 % entre las dos): casi todo es
   salida.
+
+## Filtro previo de las búsquedas (`src/filtroBarato.js`, diciembre 2026)
+
+Rama `filtro-barato`. Tests: `filtroBarato`, `filtroCiclo` y `filtroGastos`
+(todos `test/<nombre>.test.js`).
+
+- Con `FILTRO_BARATO=1` (apagado por defecto), cada resultado de búsqueda
+  nuevo pasa antes del clasificador por un modelo barato (`FILTRO_MODELO`,
+  `providerConfig.getFilterModel`; por defecto Haiku 5.5) que contesta SOLO
+  `pasar` o `descartar`, con el mensaje idéntico al del clasificador
+  (`classifier.buildUserPrompt`, la pista de `monitor.pistaDe`) y caché.
+  Decisiones del dueño: ante la duda pasa; nunca decide que algo es relevante;
+  lo que llega al piso del alcance y lo que va con foto, directo a Sonnet; cada
+  descarte con motivo y costo; interruptor; auditoría.
+- **Directo** (`vaDirecto`): poco texto (`textoCorto`), nombra a Jorge Macri,
+  llega a `REACH_*_FLOOR`, o le falta una métrica. Solo `sourceType 'search'` y
+  solo en el ciclo (`monitor.decidirPosteo`): no tocan el filtro el backfill, la
+  reclasificación de una corrida ni X.
+- **Falla = pasa** (`preguntar` nunca tira): API caída, tiempo, salida cortada,
+  otra decisión, descarte sin motivo. `FALLAS_PARA_APAGAR` (5) seguidas lo
+  apagan por lo que queda del ciclo de esa red.
+- **Auditoría**: `seAudita(id, FILTRO_AUDITORIA_PCT)` (10 por defecto), por un
+  hash del id. El auditado va a `evaluateRelevance` con la fase `auditoria`; si
+  era relevante se guarda (`rescatado`); si el clasificador falla, se guarda
+  sin clasificar (`sin_veredicto`), nunca se descarta.
+- `search_seen.filtro`: directa | paso | descarto | auditado | rescatado |
+  sin_veredicto | fallo; NULL si no pasó por el filtro. Un descarte queda con
+  `outcome` `descartado` y motivo "filtro: …": Estadísticas lo cuenta como los
+  demás. `llm_usd` suma filtro y clasificación. Fases de `llm_calls`:
+  `filtro`, `auditoria`, `clasificacion`; `db.sumLlmCallsByRun` sigue siendo
+  solo la última, y `db.sumSearchSeenByRun` no cuenta como clasificación lo que
+  descartó el filtro. `db.sumFiltroByRun` alimenta la línea `[costo]`
+  ("· filtro: N revisadas, …"); `npm run gastos`, su tabla 6.
+- La instrucción (`FILTRO_SYSTEM_PROMPT`) está medida: cambiarla, o el modelo,
+  es volver a medirla contra publicaciones ya decididas. Como la del
+  clasificador, no lleva nada propio de una publicación.
+- `anthropicProvider.requestStructuredAnalysis` respeta `model`, como el de
+  OpenRouter (antes lo ignoraba).
 
 ## Ciclo de monitoreo: progreso real
 

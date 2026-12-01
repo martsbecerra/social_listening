@@ -467,6 +467,7 @@ async function runCycleUnlocked(plataformas, trigger = 'manual') {
           clasificaciones: clasificado.n,
           clasificacionesUsd: clasificado.usd,
           modelo: db.sumLlmCallsByRun(runId),
+          filtro: db.sumFiltroByRun(runId),
         };
       } catch (err) {
         console.error('[costo] No se pudo contar lo pendiente del ciclo:', err.message);

@@ -51,6 +51,8 @@
 const fs = require('fs');
 const path = require('path');
 const { clasificarPosteo } = require('./classifier');
+const filtroBarato = require('./filtroBarato');
+const { resolveReachRule } = require('./reachRule');
 const { CATEGORIA_FALLBACK } = require('./categoriasConfig');
 const { checkAndLogJump } = require('./viralJumpDetector');
 const { getPlatform, listPlatformIds, DEFAULT_PLATFORM_ID } = require('./platforms');
@@ -847,7 +849,7 @@ function pickMetrics(platform, post) {
  */
 async function evaluateRelevance(post, keywords, { platform, onUsage, presupuestoFoto = null } = {}) {
   const platformLabel = platform && platform.label ? platform.label : undefined;
-  const text = `${post.caption || ''} ${post.hashtagsText || ''}`.trim();
+  const { literalMatch, pista } = pistaDe(post, keywords);
   const plataforma = platform && platform.id ? platform.id : null;
   const obtenerImagen = post.imageUrl && plataforma ? () => postImages.imageForModel({ plataforma, id: post.id, url: post.imageUrl }) : null;
   const sinTexto = !post.caption || !post.caption.trim();
@@ -866,8 +868,6 @@ async function evaluateRelevance(post, keywords, { platform, onUsage, presupuest
     }
     return { relevant: false };
   }
-
-  const literalMatch = textIncludesAny(text, keywords);
 
   if (post.sourceType === 'keyword') {
     const term = post.sourceQuery || literalMatch;
@@ -888,12 +888,6 @@ async function evaluateRelevance(post, keywords, { platform, onUsage, presupuest
     };
   }
 
-  const pista = {
-    termino: literalMatch || null,
-    cuenta: post.sourceType === 'account' ? post.account : null,
-    hashtag: post.sourceType === 'hashtag',
-    busqueda: post.sourceType === 'search' ? post.sourceQuery || null : null,
-  };
   // El autor va siempre (línea AUTOR): una cuenta de otro país es una señal
   // de afuera para el modelo, como @populares_sevilla.
   const result = await clasificarPosteo(post.caption, { platformLabel, pista, autor: post.account, onUsage, obtenerImagen, presupuestoFoto });
@@ -950,6 +944,65 @@ async function evaluateRelevance(post, keywords, { platform, onUsage, presupuest
     matchedReason: `${result.motivo ? `${base} · ${result.motivo}` : base}${conFoto}`,
     ...(result.conFoto ? { conFoto: true } : {}),
   };
+}
+
+/**
+ * Cómo llegó el posteo: la coincidencia literal con una keyword y la pista
+ * que va en la línea CONTEXTO. La misma para el clasificador y el filtro.
+ */
+function pistaDe(post, keywords) {
+  const literalMatch = textIncludesAny(`${post.caption || ''} ${post.hashtagsText || ''}`.trim(), keywords);
+  return {
+    literalMatch,
+    pista: {
+      termino: literalMatch || null,
+      cuenta: post.sourceType === 'account' ? post.account : null,
+      hashtag: post.sourceType === 'hashtag',
+      busqueda: post.sourceType === 'search' ? post.sourceQuery || null : null,
+    },
+  };
+}
+
+/** El filtro previo de un ciclo (src/filtroBarato.js); con la config mal escrita (la valida server.js), apagado. */
+function nuevoFiltro() {
+  let config = { habilitado: false, auditoriaPct: 0 };
+  let reachRule = null;
+  try {
+    config = filtroBarato.resolveFiltroConfig();
+    reachRule = resolveReachRule();
+  } catch {
+    config = { habilitado: false, auditoriaPct: 0 };
+  }
+  return filtroBarato.crearFiltro({ config, reachRule });
+}
+
+/**
+ * Decide un resultado nuevo: primero el filtro barato (si está encendido y le
+ * toca) y después, salvo que lo descarte, el clasificador de siempre
+ * (evaluateRelevance). Un descarte que se audita también va al clasificador,
+ * con su propia fase, y si era relevante se guarda.
+ * @returns {Promise<{ evaluation: object, filtro: string|null }>} filtro: la
+ *   marca para search_seen.
+ */
+async function decidirPosteo(post, keywords, { filtro, platform, onUsage, presupuestoFoto }) {
+  const etiqueta = `(${(platform && platform.label) || 'sin red'}) @${post.account || '?'} ${post.url || ''}`;
+  const visto = await runWithContext({ phase: 'filtro' }, () =>
+    filtro.revisar(post, { platformLabel: platform && platform.label ? platform.label : undefined, pista: pistaDe(post, keywords).pista, autor: post.account, onUsage })
+  );
+  if (visto.descartar && !visto.auditar) {
+    console.log(`[filtro] descartado ${etiqueta}: ${visto.motivo}`);
+    return { evaluation: { relevant: false, motivo: `filtro: ${visto.motivo}` }, filtro: visto.marca };
+  }
+  // La fase es la de llm_calls (src/llmRegistro.js): la auditoría se cuenta aparte.
+  const evaluation = await runWithContext({ phase: visto.descartar ? 'auditoria' : 'clasificacion' }, () =>
+    evaluateRelevance(post, keywords, { platform, onUsage, presupuestoFoto })
+  );
+  if (!visto.descartar) return { evaluation, filtro: visto.marca };
+  const marca = filtro.resolverAuditoria(evaluation);
+  if (marca === filtroBarato.MARCAS.RESCATADO) {
+    console.warn(`[filtro] RESCATADO por la auditoría ${etiqueta}: el filtro dijo «${visto.motivo}» y el clasificador, «${evaluation.motivo || 'sin motivo'}»`);
+  }
+  return { evaluation, filtro: marca };
 }
 
 /**
@@ -1057,7 +1110,7 @@ function describeFound(posts, platformId) {
  * ese posteo se vuelve a evaluar). `extra`: el motivo del modelo, lo que
  * costó la clasificación, la corrida y todos los términos que lo trajeron.
  */
-function markSearchSeen(post, platformId, outcome, { motivo = null, llmUsd = null, runId = null, terminos = null } = {}) {
+function markSearchSeen(post, platformId, outcome, { motivo = null, llmUsd = null, runId = null, terminos = null, filtro = null } = {}) {
   try {
     db.markSearchSeen({
       postId: post.id,
@@ -1070,6 +1123,7 @@ function markSearchSeen(post, platformId, outcome, { motivo = null, llmUsd = nul
       llmUsd,
       runId,
       terminos,
+      filtro,
     });
   } catch (err) {
     console.error(`[monitor] (${platformId}) no se pudo anotar el resultado de búsqueda ${post.id}:`, err.message);
@@ -1603,12 +1657,12 @@ function addSearchTerms(post, platformId, termsById) {
  * @returns {object|null} el posteo guardado con su clasificación, o null si
  *   no entró (descartado, de otra red, o ya estaba).
  */
-function guardarEvaluado(post, evaluation, { platform, platformId, terminos = null, llmUsd = null, runId = null }) {
+function guardarEvaluado(post, evaluation, { platform, platformId, terminos = null, llmUsd = null, runId = null, filtro = null }) {
   const anotar = (outcome) => {
     if (post.sourceType !== 'search') return;
     // Lo decidido con la portada lo dice también en search_seen.
     const motivo = evaluation.conFoto ? `${evaluation.motivo || 'sin motivo'} · con foto` : evaluation.motivo || null;
-    markSearchSeen(post, platformId, outcome, { motivo, llmUsd, runId, terminos });
+    markSearchSeen(post, platformId, outcome, { motivo, llmUsd, runId, terminos, filtro });
   };
   if (!evaluation.relevant) {
     // Con texto, o sin texto pero decidido con la foto: lo decidió el modelo.
@@ -2197,6 +2251,8 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
     const excluidas = cuentasExcluidasDe(platformId);
     // El tope de llamadas con foto de respaldo de esta red en este ciclo.
     const presupuestoFoto = clasificadorFoto.crearPresupuestoFoto(fotoDeRespaldoEncendida() ? fotoConfig().maxPorCiclo : 0);
+    // El primer filtro (src/filtroBarato.js), con su cuenta del ciclo.
+    const filtro = nuevoFiltro();
     const excluidasPorCuenta = new Map();
     const excluir = (post, motivo) => {
       if (post.sourceType === 'search') markSearchSeen(post, platformId, 'excluido', { motivo: `Cuenta excluida: ${motivo}`, runId: (getContext() || {}).runId ?? null });
@@ -2272,8 +2328,7 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
         const cost = Number(usage && usage.costUsd);
         if (usage && usage.costUsd != null && Number.isFinite(cost)) llmUsd = (llmUsd || 0) + cost;
       };
-      // La fase 'clasificacion' es la de llm_calls (src/llmRegistro.js).
-      const evaluation = await runWithContext({ phase: 'clasificacion' }, () => evaluateRelevance(post, plainKeywords, { platform, onUsage, presupuestoFoto }));
+      const { evaluation, filtro: marcaFiltro } = await decidirPosteo(post, plainKeywords, { filtro, platform, onUsage, presupuestoFoto });
       progress.tick();
       if (evaluation.relevant) relevantNew += 1;
       else discardedNew += 1;
@@ -2284,6 +2339,7 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
         terminos: termsById.get(String(post.id)) || null,
         llmUsd,
         runId: cycleRunId,
+        filtro: marcaFiltro,
       });
       if (!postWithClassification) continue;
       newPosts.push(postWithClassification);
@@ -2304,6 +2360,11 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
         `[monitor] ${platformId}: ${plural(totalExcluidas, 'publicación', 'publicaciones')} de cuentas excluidas, ` +
           `descartadas sin pasar por el modelo (${[...excluidasPorCuenta].map(([c, n]) => `@${c}: ${n}`).join(', ')})`
       );
+    }
+    const cuentaFiltro = filtroBarato.describeCuenta(filtro.cuenta);
+    if (cuentaFiltro) {
+      porPlataforma[platformId].filtro = { ...filtro.cuenta };
+      console.log(`[filtro] ${platformId}: ${cuentaFiltro}${filtro.apagadoPorFallas ? ' · se apagó por fallas seguidas' : ''}`);
     }
     if (presupuestoFoto.usadas > 0 || presupuestoFoto.agotado) {
       porPlataforma[platformId].clasificacionesConFoto = presupuestoFoto.usadas;

@@ -21,8 +21,10 @@ require('dotenv').config();
 // abajo (función hoisted). Los topes de la sesión (SESSION_IDLE_MIN,
 // SESSION_MAX_HOURS, src/auth/sessionConfig.js), BACKFILL_MAX
 // (src/backfillConfig.js), los límites de pedidos (RATE_LIMIT_*,
-// src/rateLimits.js) y la foto de respaldo del clasificador
-// (CLASIFICAR_CON_FOTO, CLASIFICADOR_FOTO_MAX, src/clasificadorFoto.js), igual.
+// src/rateLimits.js), la foto de respaldo del clasificador
+// (CLASIFICAR_CON_FOTO, CLASIFICADOR_FOTO_MAX, src/clasificadorFoto.js) y el
+// filtro previo (FILTRO_BARATO, FILTRO_AUDITORIA_PCT, src/filtroBarato.js),
+// igual.
 const { resolveIgActor } = require('./src/platforms/igActor');
 const { resolveRefreshMode } = require('./src/refreshMode');
 const { resolveBenchmarkMode, describeBenchmarkMode } = require('./src/benchmarkMode');
@@ -35,6 +37,7 @@ const { resolveBackfillMax } = require('./src/backfillConfig');
 const { resolveRateLimitConfig, describeRateLimitConfig } = require('./src/rateLimits');
 const { resolveFotoConfig, describeFotoConfig } = require('./src/clasificadorFoto');
 const { resolveCacheConfig, describeCacheConfig } = require('./src/llm/cache');
+const { resolveFiltroConfig, describeFiltroConfig } = require('./src/filtroBarato');
 try {
   resolveIgActor();
   resolveRefreshMode();
@@ -47,6 +50,7 @@ try {
   resolveBackfillMax();
   resolveRateLimitConfig();
   resolveFotoConfig();
+  resolveFiltroConfig();
   resolveCacheConfig();
 } catch (err) {
   abortarArranque([err.message]);
@@ -74,6 +78,7 @@ const {
   requiredLlmEnvKeys,
   getProviderLabel,
   getAnalysisModel,
+  getFilterModel,
   warnObsoleteModelVars,
 } = require('./src/llm/providerConfig');
 const db = require('./src/db');
@@ -702,6 +707,7 @@ const server = app.listen(PORT, () => {
   console.log(`\n✅ Servidor listo en http://localhost:${PORT}`);
   console.log(`   Proveedor LLM: ${getProviderLabel(provider)} (${provider})`);
   console.log(`   Modelo LLM (análisis y clasificador del monitoreo): ${getAnalysisModel(provider)}`);
+  console.log(`   Filtro previo de las búsquedas (FILTRO_BARATO, FILTRO_AUDITORIA_PCT, FILTRO_MODELO): ${describeFiltroConfig(resolveFiltroConfig(), getFilterModel(provider))}`);
   warnObsoleteModelVars();
   const grokBackend = getFetchBackend();
   const grokHint =
