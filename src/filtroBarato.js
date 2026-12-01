@@ -16,7 +16,11 @@
 // QUÉ NO PASA POR EL FILTRO (va directo al clasificador, vaDirecto):
 //   - lo que llega al piso del alcance (REACH_LIKES_FLOOR / _COMMENTS_FLOOR);
 //   - lo que no trae alguna de las dos métricas (no se sabe si llega);
-//   - lo que tiene poco o ningún texto (el que va con la foto de respaldo).
+//   - lo que tiene poco o ningún texto (el que va con la foto de respaldo);
+//   - lo que nombra a Jorge Macri (NOMBRA_A_JORGE): "seguro que no interesa"
+//     no se puede decir de algo que lo nombra. En la prueba a ciegas del
+//     30/11/2026 (624 relevantes guardadas que no se usaron para ajustar la
+//     instrucción) el filtro descartó 2, y las dos lo nombraban.
 // Y solo resultados de búsqueda (sourceType 'search', Instagram), solo en el
 // ciclo: el backfill, la reclasificación de una corrida y X no lo usan.
 //
@@ -30,7 +34,8 @@
 //
 // La instrucción se probó dos veces contra 1.022 publicaciones ya decididas
 // (30/11/2026): 0 de 381 relevantes perdidas y 557 y 552 de 641 no relevantes
-// descartadas. Cambiarla es volver a medirla. Como la del clasificador, no
+// descartadas; y a ciegas, contra otras 624 relevantes: 2 descartadas, las dos
+// de las que hoy van directo. Cambiarla es volver a medirla. Como la del clasificador, no
 // lleva nada propio de una publicación (va con caché, src/llm/cache.js).
 // ==========================================================================
 
@@ -49,6 +54,10 @@ const SCHEMA_NAME = 'filtro_posteo';
 const MAX_TOKENS = 1500;
 const TIMEOUT_MS = 30000;
 const FALLAS_PARA_APAGAR = 5;
+
+// "Jorge Macri", "@jorgemacri", "#JorgeMacri", y los apodos del prompt del
+// clasificador ("Blackri", "Blacri").
+const NOMBRA_A_JORGE = /jorge\s*[._]?\s*macri|blac?kri|blacri/i;
 
 /** Lo que queda en search_seen.filtro. null: la publicación no pasó por acá. */
 const MARCAS = Object.freeze({
@@ -137,10 +146,11 @@ function describeFiltroConfig(c, modelo) {
  * ¿Va directo al clasificador? El motivo, o null si la ve el filtro.
  * @param {object} post posteo normalizado
  * @param {{ likes: { floor: number }, comments: { floor: number } }} reachRule src/reachRule.js
- * @returns {'sin_texto'|'sin_metricas'|'piso'|null}
+ * @returns {'sin_texto'|'lo_nombra'|'sin_metricas'|'piso'|null}
  */
 function vaDirecto(post, reachRule) {
   if (textoCorto(post.caption)) return 'sin_texto';
+  if (NOMBRA_A_JORGE.test(`${post.caption} ${post.hashtagsText || ''}`)) return 'lo_nombra';
   const valor = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? null : Number(v));
   const likes = valor(post.likes);
   const comments = valor(post.comments);

@@ -753,7 +753,7 @@ function tablaFiltro(r) {
   }
   const fila = (nombre, valor, nota = '') => '  ' + celda(nombre, 26) + celda(valor, 8, true) + (nota ? `  ${nota}` : '');
   out.push(fila('revisadas', f.revisadas, `${f.pasan} siguieron al clasificador`));
-  out.push(fila('directas al clasificador', f.directas, 'piso, sin métricas o sin texto'));
+  out.push(fila('directas al clasificador', f.directas, 'piso, lo nombra, sin métricas o texto'));
   out.push(fila('descartadas', f.descartadas, f.revisadas > 0 ? `${pct(f.descartadas / f.revisadas)} de las revisadas` : ''));
   out.push(fila('  auditadas', f.auditadas, f.sinVeredicto > 0 ? `y ${f.sinVeredicto} sin veredicto (falló el clasificador)` : ''));
   out.push(fila('  rescatadas', f.rescatadas, 'el filtro las descartaba y eran relevantes'));

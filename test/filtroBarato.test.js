@@ -88,7 +88,7 @@ describe('config', { concurrency: false }, () => {
 });
 
 describe('qué va directo al clasificador', { concurrency: false }, () => {
-  test('lo que llega al piso, lo que no trae una métrica y lo que tiene poco texto', () => {
+  test('lo que llega al piso, lo que no trae una métrica, lo que nombra a Jorge Macri y lo que tiene poco texto', () => {
     assert.equal(filtro.vaDirecto(post(), REACH), null);
     assert.equal(filtro.vaDirecto(post({ likes: 999, comments: 149 }), REACH), null);
     assert.equal(filtro.vaDirecto(post({ likes: 1000 }), REACH), 'piso');
@@ -101,6 +101,13 @@ describe('qué va directo al clasificador', { concurrency: false }, () => {
     }
     for (const caption of ['', null, '🔥🔥', '#gcba #caba https://x.com/algo', 'mirá esto @alguien']) {
       assert.equal(filtro.vaDirecto(post({ caption, likes: 50000 }), REACH), 'sin_texto', String(caption));
+    }
+    for (const nombre of ['Jorge Macri', 'JORGE  MACRI', '@jorgemacri', '#JorgeMacri', '@jorge.macri', 'Blackri', 'el blacri']) {
+      assert.equal(filtro.vaDirecto(post({ caption: `${TEXTO} ${nombre} en la feria` }), REACH), 'lo_nombra', nombre);
+    }
+    assert.equal(filtro.vaDirecto(post({ hashtagsText: '#jorgemacri' }), REACH), 'lo_nombra');
+    for (const otro of ['Mauricio Macri', 'Macri', 'Jorge, el vecino, y Macri']) {
+      assert.equal(filtro.vaDirecto(post({ caption: `${TEXTO} ${otro}` }), REACH), null, otro);
     }
     // Los números son los de la regla del alcance, no otros.
     const otra = resolveReachRule({ REACH_LIKES_FLOOR: '20', REACH_COMMENTS_FLOOR: '5' });
