@@ -5,7 +5,8 @@
 // todas las búsquedas es MONITOR_DEEP_WINDOW (7 días) en vez de
 // MONITOR_MIN_WINDOW. Si pasaron más de 24 h desde la última honda
 // terminada, la próxima programada es honda aunque no sea su hora;
-// "Actualizar ahora" es siempre corta. Sin esas variables todo queda como
+// "Actualizar ahora" es siempre corta. Las búsquedas de MONITOR_DEEP_SKIP no
+// van en las hondas, solo en las cortas. Sin esas variables todo queda como
 // siempre. Base y config temporales; adapters y clasificador simulados; nada
 // llama a Apify ni a un modelo.
 
@@ -30,6 +31,7 @@ process.env.BENCHMARK_MODE = 'posteos';
 const VARIABLES = [
   'MONITOR_DEEP_HOURS',
   'MONITOR_DEEP_WINDOW',
+  'MONITOR_DEEP_SKIP',
   'MONITOR_CRON',
   'MONITOR_LOOKBACK',
   'MONITOR_LOOKBACK_MAX',
@@ -61,6 +63,7 @@ const deepRun = require('../src/deepRun');
 const busquedaTope = require('../src/busquedaTope');
 const apifyCost = require('../src/apifyCost');
 const { runWithContext } = require('../src/usageContext');
+const { estadoCorrida } = require('../src/runStatus');
 const { getPlatform } = require('../src/platforms');
 const instagram = getPlatform('instagram');
 const x = getPlatform('x');
@@ -143,7 +146,7 @@ describe('deepRun: la configuración', () => {
 
   test('las horas: una lista de 0 a 23, ordenada y sin repetidos; la ventana, 7 días por defecto', () => {
     let c = deepRun.resolveDeepConfig({ MONITOR_DEEP_HOURS: '8,16' });
-    assert.deepEqual(c, { enabled: true, hours: [8, 16], windowMs: SIETE_DIAS, windowText: '7 días', windowSinHoras: false });
+    assert.deepEqual(c, { enabled: true, hours: [8, 16], windowMs: SIETE_DIAS, windowText: '7 días', windowSinHoras: false, skip: [] });
     assert.equal(
       deepRun.describeDeepConfig(c),
       'a las 8 y 16 h con ventana mínima de 7 días; las demás, cortas. Si pasan más de 24 h sin una honda terminada, la siguiente programada es honda; "Actualizar ahora" es siempre corta'
@@ -189,6 +192,59 @@ describe('deepRun: la configuración', () => {
     assert.deepEqual(deepRun.horasFueraDelCron(c, [8, 12, 16, 20]), [9]);
     assert.deepEqual(deepRun.horasFueraDelCron(deepRun.resolveDeepConfig({ MONITOR_DEEP_HOURS: '8,16' }), [8, 12, 16, 20]), []);
     assert.deepEqual(deepRun.horasFueraDelCron(deepRun.resolveDeepConfig({}), [8, 12]), []);
+  });
+});
+
+describe('deepRun: las búsquedas que no van en las hondas (MONITOR_DEEP_SKIP)', () => {
+  const resolver = (skip, horas = '8,16') => deepRun.resolveDeepConfig({ MONITOR_DEEP_HOURS: horas, MONITOR_DEEP_SKIP: skip });
+
+  test('la lista: separada por coma, sin espacios de más ni repetidas (mayúsculas, "#" y acentos escritos de otra forma)', () => {
+    assert.deepEqual(deepRun.resolveDeepConfig({}).skip, []);
+    assert.deepEqual(resolver('  ').skip, []);
+    assert.deepEqual(resolver(' gobierno porteño ,gobierno de la ciudad, ').skip, ['gobierno porteño', 'gobierno de la ciudad']);
+    assert.deepEqual(resolver('GCBA,gcba,#gcba').skip, ['GCBA']);
+    assert.deepEqual(resolver(`gobierno porteño,${'gobierno porteño'.normalize('NFD')}`).skip, ['gobierno porteño']);
+  });
+
+  test('solo comas: tira, sin nombrar la variable en lo que va a la pantalla; en el ciclo, apaga las hondas', () => {
+    assert.throws(
+      () => resolver(' , ,'),
+      (err) => /MONITOR_DEEP_SKIP/.test(err.message) && err.userMessage === 'Falta configuración del servidor.'
+    );
+    assert.deepEqual(deepRun.deepConfig({ MONITOR_DEEP_HOURS: '8', MONITOR_DEEP_SKIP: ',' }).skip, []);
+    assert.equal(deepRun.deepConfig({ MONITOR_DEEP_HOURS: '8', MONITOR_DEEP_SKIP: ',' }).enabled, false);
+  });
+
+  test('la clave es la misma con la que el monitoreo compara sus búsquedas', () => {
+    for (const t of ['GCBA', ' #gcba ', 'Gobierno Porteño', '@jorgemacri', 'policía de la ciudad']) assert.equal(deepRun.claveDeBusqueda(t), monitor.sourceKey(t), t);
+  });
+
+  test('busquedasOmitidas: las configuradas que están en la lista; si las cubre todas, ninguna', () => {
+    const searches = ['macri', 'Gobierno Porteño', 'gobierno de la ciudad'];
+    assert.deepEqual(deepRun.busquedasOmitidas(searches, ['gobierno porteño', 'otra']), { omitidas: ['Gobierno Porteño'], todas: false });
+    assert.deepEqual(deepRun.busquedasOmitidas(searches, []), { omitidas: [], todas: false });
+    assert.deepEqual(deepRun.busquedasOmitidas(searches, undefined), { omitidas: [], todas: false });
+    assert.deepEqual(deepRun.busquedasOmitidas([], ['macri']), { omitidas: [], todas: false });
+    assert.deepEqual(deepRun.busquedasOmitidas(searches, ['MACRI', 'gobierno porteño', 'gobierno de la ciudad']), { omitidas: [], todas: true });
+  });
+
+  test('el arranque la muestra, y dice que sin las horas no hace nada', () => {
+    assert.match(deepRun.describeDeepConfig(resolver('gobierno porteño, gobierno de la ciudad')), /es siempre corta\. Solo en las cortas: «gobierno porteño» y «gobierno de la ciudad»$/);
+    assert.match(deepRun.describeDeepConfig(resolver('')), /es siempre corta$/);
+    assert.match(deepRun.describeDeepConfig(resolver('gcba', '')), /^apagadas .*no hace nada sin las horas$/);
+  });
+
+  test('avisosDeSkip: un término que no está, una lista que cubre todo y un cron sin cortas', () => {
+    const avisos = (skip, searches, cronHours = [8, 12, 16, 20], horas = '8,16') => deepRun.avisosDeSkip(resolver(skip, horas), { cronHours, searches });
+    assert.deepEqual(avisos('gcba', ['macri', 'GCBA']), []);
+    assert.deepEqual(avisos('gcba, otra', ['macri', 'GCBA']), ['«otra» no está entre las búsquedas configuradas: no hace nada.']);
+    assert.deepEqual(avisos('otra, esa', ['macri']), ['«otra» y «esa» no están entre las búsquedas configuradas: no hacen nada.']);
+    assert.deepEqual(avisos('macri', ['macri']), ['cubre todas las búsquedas configuradas: se ignora, las hondas las consultan igual.']);
+    assert.deepEqual(avisos('gcba', ['macri', 'gcba'], [8, 16]), ['todas las corridas del cron son hondas: esas búsquedas solo corren con "Actualizar ahora".']);
+    // Sin la lista, con las hondas apagadas o sin poder leer el cron: nada.
+    assert.deepEqual(avisos('', ['macri'], [8, 16]), []);
+    assert.deepEqual(avisos('otra', ['macri'], [8], ''), []);
+    assert.deepEqual(avisos('gcba', ['macri', 'gcba'], null), []);
   });
 });
 
@@ -489,6 +545,156 @@ describe('el ciclo en una corrida honda', { concurrency: false }, () => {
   });
 });
 
+describe('una honda con búsquedas que van solo en las cortas (MONITOR_DEEP_SKIP)', { concurrency: false }, () => {
+  const HONDA_SIN_GCBA = { ...HONDA, skip: ['gcba'] };
+  const filasDe = (runId) => db.listRunSources({ runId, plataforma: 'instagram' });
+  const marcaRed = () => db.getRefreshState('detection_last_success:instagram');
+  /** Una búsqueda de una corrida anterior que quedó en Apify. */
+  function dejarPendiente(term, apifyRunId, horas = 3) {
+    const runId = db.startMonitoringRun({ trigger: 'cron', plataforma: 'instagram' });
+    const startedAt = new Date(Date.now() - horas * HOUR_MS).toISOString();
+    const id = db.startRunSource({ runId, plataforma: 'instagram', tipo: 'busqueda', fuente: term, clave: monitor.sourceKey(term), actor: 'apidojo~instagram-scraper-api', desdeIso: new Date(Date.now() - DAY_MS).toISOString(), startedAt });
+    db.updateRunSource(id, { estado: 'esperando', motivo: 'TIMEOUT', apifyRunId });
+    db.finishMonitoringRun(runId, { newPosts: 0 });
+    return { id, startedAt, estado: () => db.listRunSources({ runId, plataforma: 'instagram' }).find((f) => f.id === id).estado };
+  }
+
+  test('no se consulta, no deja fila ni cuenta como falla, y ni su marca ni la de la red se mueven; las demás, como siempre', async () => {
+    alDia();
+    const marcaGcba = db.getRefreshState(marca('gcba'));
+    const red = marcaRed();
+    const restore = stubInstagram();
+    try {
+      const antes = Date.now();
+      const { runId, result } = await ciclo({ plataformas: ['instagram'], trigger: 'cron', pasada: HONDA_SIN_GCBA });
+      assert.deepEqual(pedidos.map((p) => p.term), ['macri']);
+      assert.equal(pedido('macri').lookback, '7 days');
+      assert.deepEqual(filasDe(runId).map((f) => [f.tipo, f.fuente, f.estado]), [['busqueda', 'macri', 'ok']]);
+      assert.deepEqual(result.porPlataforma.instagram.fuentes.map((f) => f.fuente), ['macri']);
+      assert.equal(estadoCorrida(db.getLastFinishedRun('instagram'), filasDe(runId), { runIdEnCurso: null }), 'ok');
+      assert.ok(Date.parse(db.getRefreshState(marca('macri'))) >= antes - 1000);
+      assert.equal(db.getRefreshState(marca('gcba')), marcaGcba);
+      assert.equal(marcaRed(), red, 'la marca de la red no avanza: es la que usaría el código anterior para todas');
+      assert.match(
+        linea('[monitor] instagram: corrida honda'),
+        /^\[monitor\] instagram: corrida honda \(ventana mínima de 7 días, por la hora\) · 1 búsqueda \(1 solo en las cortas: «gcba»\) · costo estimado US\$ \d+,\d\d \(como mucho US\$ \d+,\d\d si llena su tope/
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  test('la corta siguiente la consulta, retoma desde donde había quedado y ahí avanza la marca de la red', async () => {
+    const hace3dias = new Date(Date.now() - 3 * DAY_MS).toISOString();
+    alDia();
+    db.setRefreshState(marca('gcba'), hace3dias);
+    const restore = stubInstagram();
+    try {
+      const antes = Date.now();
+      await ciclo({ plataformas: ['instagram'], trigger: 'cron', pasada: HONDA_SIN_GCBA });
+      assert.equal(db.getRefreshState(marca('gcba')), hace3dias);
+      pedidos.length = 0;
+      await ciclo({ plataformas: ['instagram'], trigger: 'cron', pasada: CORTA });
+      assert.deepEqual(pedidos.map((p) => p.term).sort(), ['gcba', 'macri']);
+      assert.equal(pedido('gcba').sinceIso, hace3dias);
+      assert.equal(pedido('macri').lookback, '1 day');
+      assert.ok(Date.parse(db.getRefreshState(marca('gcba'))) >= antes - 1000);
+      assert.ok(Date.parse(marcaRed()) >= antes - 1000);
+    } finally {
+      restore();
+    }
+  });
+
+  test('una búsqueda sin marca que no va en la honda no se inventa una', async () => {
+    alDia(['macri']);
+    db.deleteRefreshState(marca('gcba'));
+    const restore = stubInstagram();
+    try {
+      await ciclo({ plataformas: ['instagram'], trigger: 'cron', pasada: HONDA_SIN_GCBA });
+      assert.ok(!db.getRefreshState(marca('gcba')));
+    } finally {
+      restore();
+    }
+  });
+
+  test('lo que había quedado en Apify se levanta igual en la honda, y su marca llega hasta ese lanzamiento', async () => {
+    alDia();
+    const pendiente = dejarPendiente('gcba', 'run-gcba-1');
+    const restore = stubInstagram();
+    try {
+      let leida = null;
+      instagram.recoverSearchRun = async (row) => {
+        leida = row;
+        return {
+          estado: 'ok',
+          posts: [{ id: 'gcba-levantado', account: 'alguien', url: 'https://www.instagram.com/p/gcbaLev/', caption: 'Obras del gobierno en la plaza del barrio', hashtagsText: '', likes: 1, comments: 0, postedAt: new Date().toISOString(), postType: 'imagen', followers: null, sourceType: 'search', sourceQuery: 'gcba' }],
+        };
+      };
+      const { runId, result } = await ciclo({ plataformas: ['instagram'], trigger: 'cron', pasada: HONDA_SIN_GCBA });
+      assert.equal(leida.termino, 'gcba');
+      assert.equal(pendiente.estado(), 'recuperada');
+      assert.deepEqual(result.newPosts.map((p) => p.id), ['gcba-levantado']);
+      assert.deepEqual(pedidos.map((p) => p.term), ['macri']);
+      assert.deepEqual(filasDe(runId).map((f) => f.fuente), ['macri']);
+      assert.equal(db.getRefreshState(marca('gcba')), pendiente.startedAt, 'hasta ahí está cubierto');
+    } finally {
+      restore();
+    }
+  });
+
+  test('si su corrida anterior sigue en Apify, la honda no la marca como falla (la corta sí, como siempre)', async () => {
+    alDia();
+    const pendiente = dejarPendiente('gcba', 'run-gcba-2');
+    const restore = stubInstagram();
+    try {
+      instagram.recoverSearchRun = async () => ({ estado: 'corriendo' });
+      const { runId } = await ciclo({ plataformas: ['instagram'], trigger: 'cron', pasada: HONDA_SIN_GCBA });
+      assert.deepEqual(filasDe(runId).map((f) => [f.fuente, f.estado]), [['macri', 'ok']]);
+      assert.equal(pendiente.estado(), 'esperando');
+      const corta = await ciclo({ plataformas: ['instagram'], trigger: 'cron', pasada: CORTA });
+      assert.deepEqual(filasDe(corta.runId).find((f) => f.fuente === 'gcba').motivo, 'SIGUE_EN_APIFY');
+    } finally {
+      restore();
+    }
+  });
+
+  test('una lista que cubre todas las búsquedas se ignora, con aviso', async () => {
+    alDia();
+    const restore = stubInstagram();
+    try {
+      await ciclo({ plataformas: ['instagram'], trigger: 'cron', pasada: { ...HONDA, skip: ['GCBA', 'macri'] } });
+      assert.deepEqual(pedidos.map((p) => p.term).sort(), ['gcba', 'macri']);
+      assert.ok(linea('MONITOR_DEEP_SKIP cubre todas las búsquedas configuradas: se ignora'));
+      assert.ok(linea('· 2 búsquedas · costo estimado'));
+    } finally {
+      restore();
+    }
+  });
+
+  test('un término de la lista que no está configurado no cambia nada', async () => {
+    alDia();
+    const restore = stubInstagram();
+    try {
+      await ciclo({ plataformas: ['instagram'], trigger: 'cron', pasada: { ...HONDA, skip: ['otra cosa'] } });
+      assert.deepEqual(pedidos.map((p) => p.term).sort(), ['gcba', 'macri']);
+      assert.ok(linea('· 2 búsquedas · costo estimado'));
+    } finally {
+      restore();
+    }
+  });
+
+  test('en una corta la lista no cuenta, aunque venga', async () => {
+    alDia();
+    const restore = stubInstagram();
+    try {
+      await ciclo({ plataformas: ['instagram'], trigger: 'cron', pasada: { ...CORTA, skip: ['gcba'] } });
+      assert.deepEqual(pedidos.map((p) => p.term).sort(), ['gcba', 'macri']);
+    } finally {
+      restore();
+    }
+  });
+});
+
 describe('estimado de resultados y costo de las búsquedas (puro)', () => {
   const at = '2026-11-20T15:00:00.000Z';
   const honda = (items, maxItems = 700) => ({ items, maxItems, until: '2026-11-13', at });
@@ -573,6 +779,26 @@ describe('el scheduler decide y lo deja registrado', { concurrency: false }, () 
       assert.ok(linea('[monitor] instagram: corrida honda (ventana mínima de 7 días, por la hora) · 2 búsquedas · costo estimado US$'));
       assert.match(linea('[ciclo] próxima corrida programada:'), /^\[ciclo\] próxima corrida programada: \d\d\/\d\d \d\d:\d\d · honda \(por la hora\)$/);
       assert.ok(db.getLastFinishedDeepRunAt() >= antes, 'la honda que acaba de terminar es la última');
+    } finally {
+      restore();
+    }
+  });
+
+  test('con MONITOR_DEEP_SKIP, la programada a una hora honda no consulta esas; "Actualizar ahora", sí', async () => {
+    process.env.MONITOR_DEEP_HOURS = TODAS;
+    process.env.MONITOR_DEEP_SKIP = 'GCBA';
+    assert.deepEqual(scheduler.decidirPasada('cron').skip, ['GCBA']);
+    assert.equal('skip' in scheduler.decidirPasada('manual'), false);
+    alDia();
+    const restore = stubInstagram();
+    try {
+      await scheduler.runCycle({ trigger: 'cron', plataformas: ['instagram'] });
+      assert.deepEqual(pedidos.map((p) => p.term), ['macri']);
+      assert.ok(linea('· 1 búsqueda (1 solo en las cortas: «gcba») ·'));
+      assert.ok(linea('resultado=ok'), 'una búsqueda que no va en las hondas no deja la corrida incompleta');
+      pedidos.length = 0;
+      await scheduler.runCycle({ plataforma: 'instagram' });
+      assert.deepEqual(pedidos.map((p) => p.term).sort(), ['gcba', 'macri']);
     } finally {
       restore();
     }
