@@ -56,6 +56,7 @@ test('una base anterior gana las columnas nuevas y sus filas se leen igual', () 
     llmUsd: null,
     runId: null,
     terminos: ['macri'],
+    filtro: null,
   });
   assert.deepEqual(db.getSearchSeen('viejo-2', 'instagram').terminos, []);
   assert.equal(db.isSearchSeen('viejo-1', 'instagram'), true);
