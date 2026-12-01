@@ -541,15 +541,17 @@ function summarizeCosts({ days = 30, now = Date.now() } = {}) {
  * Apify; se concilia al cerrar el ciclo siguiente y ahí se corrige el usd
  * de monitoring_runs); el desglose entre paréntesis, en resultados por fase.
  * @param {{ id: number, calls: number, results: number, usd: number, porFase: Object<string, {results: number}> }} run
- * @param {{ esperando?: number, clasificaciones?: number, clasificacionesUsd?: number|null, modelo?: object|null }} [extra]
+ * @param {{ esperando?: number, clasificaciones?: number, clasificacionesUsd?: number|null, modelo?: object|null, filtro?: object|null }} [extra]
  *   esperando: búsquedas que quedaron en Apify (se levantan en el ciclo
  *   siguiente; su costo todavía no está en el total). clasificaciones: los
  *   resultados de búsqueda que evaluó el modelo en este ciclo, con su costo
  *   estimado (no es de Apify: va aparte). modelo: lo que anotó llm_calls de
- *   esas clasificaciones (db.sumLlmCallsByRun), para el % leído de caché. Sin
- *   nada que decir, la línea es la de siempre.
+ *   esas clasificaciones (db.sumLlmCallsByRun), para el % leído de caché. filtro:
+ *   lo que hizo el primer filtro (db.sumFiltroByRun); su costo está en
+ *   clasificacionesUsd y además se dice aparte. Sin nada que decir, la línea
+ *   es la de siempre.
  */
-function formatCycleCostLine(run, { esperando = 0, clasificaciones = 0, clasificacionesUsd = null, modelo = null } = {}) {
+function formatCycleCostLine(run, { esperando = 0, clasificaciones = 0, clasificacionesUsd = null, modelo = null, filtro = null } = {}) {
   const resultsOf = (phase) => (run.porFase && run.porFase[phase] ? run.porFase[phase].results : 0);
   let line =
     `[costo] ciclo #${run.id}: ${run.calls} llamadas, ${run.results} resultados ≈ US$ ${Number(run.usd || 0).toFixed(2)} ` +
@@ -561,7 +563,23 @@ function formatCycleCostLine(run, { esperando = 0, clasificaciones = 0, clasific
     const leido = porcentajeDeCache(modelo);
     if (leido !== null) line += ` · ${leido} % de la entrada leída de caché`;
   }
+  const delFiltro = textoDelFiltro(filtro);
+  if (delFiltro) line += ` · ${delFiltro}`;
   return line;
+}
+
+/** "filtro: 300 revisadas, 210 descartadas, 21 auditadas, 0 rescatadas (US$ 0.03, incluido)"; null si no vio nada. */
+function textoDelFiltro(filtro) {
+  if (!filtro || !filtro.porMarca) return null;
+  const n = (marca) => Number(filtro.porMarca[marca]) || 0;
+  const auditadas = n('auditado') + n('rescatado');
+  const descartadas = n('descarto') + auditadas + n('sin_veredicto');
+  const revisadas = descartadas + n('paso');
+  if (revisadas + n('fallo') === 0) return null;
+  let t = `filtro: ${revisadas} revisadas, ${descartadas} descartadas, ${auditadas} auditadas, ${n('rescatado')} rescatadas`;
+  if (n('fallo') > 0) t += `, ${n('fallo')} ${n('fallo') === 1 ? 'falla' : 'fallas'}`;
+  if (filtro.usd != null) t += ` (US$ ${Number(filtro.usd).toFixed(2)}, incluido)`;
+  return t;
 }
 
 /** % de los tokens de entrada que se leyeron de caché; null sin llamadas con la marca o sin tokens. */
