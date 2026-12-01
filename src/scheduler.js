@@ -18,7 +18,7 @@
 
 const cron = require('node-cron');
 const db = require('./db');
-const { runMonitoringCycle } = require('./monitor');
+const { runMonitoringCycle, loadConfigAll } = require('./monitor');
 const { listPlatformIds } = require('./platforms');
 const { processPendingReclamos } = require('./geoWorker');
 const { refreshStaleAccountStats, benchmarkLimiter } = require('./accountStats');
@@ -332,7 +332,8 @@ function resumenDelCiclo(runId, { quotaExceeded = false, errorCode = null } = {}
  * más de 24 h desde la última honda terminada, la próxima programada;
  * "Actualizar ahora" es siempre corta. Nunca tira: si no se puede leer la
  * última honda, decide solo por la hora.
- * @returns {{ activas: boolean, honda: boolean, motivo: string|null, motivoTexto: string, windowMs: number|null, windowText: string|null }}
+ * @returns {{ activas: boolean, honda: boolean, motivo: string|null, motivoTexto: string, windowMs: number|null, windowText: string|null, skip?: string[] }}
+ *   `skip`: solo en una honda, las búsquedas que no se consultan (MONITOR_DEEP_SKIP).
  */
 function decidirPasada(trigger, nowMs = Date.now()) {
   const config = deepRun.deepConfig();
@@ -352,7 +353,12 @@ function decidirPasada(trigger, nowMs = Date.now()) {
     lastDeepFinishedAt: seSabe ? ultima : new Date(nowMs).toISOString(),
     config,
   });
-  return { activas: true, ...decision, motivoTexto: deepRun.describeMotivo(decision.motivo, ultima) };
+  return {
+    activas: true,
+    ...decision,
+    motivoTexto: deepRun.describeMotivo(decision.motivo, ultima),
+    ...(decision.honda && config.skip.length > 0 ? { skip: config.skip } : {}),
+  };
 }
 
 /** "20/11 20:00", en la hora local del server (la del cron). */
@@ -603,6 +609,15 @@ function startScheduler() {
       console.warn(
         `[monitor] MONITOR_DEEP_HOURS: el cron no corre a las ${sinCorrida.join(', ')} h; ${sinCorrida.length === 1 ? 'esa hora no va' : 'esas horas no van'} a tener corrida honda.`
       );
+    }
+    try {
+      const config = loadConfigAll();
+      const searches = plataformas.flatMap((red) => (config[red] && Array.isArray(config[red].searches) ? config[red].searches : []));
+      for (const aviso of deepRun.avisosDeSkip(deep, { cronHours: getRunHours(cronExpression), searches })) {
+        console.warn(`[monitor] MONITOR_DEEP_SKIP: ${aviso}`);
+      }
+    } catch (err) {
+      console.error('[monitor] No se pudo revisar la lista de búsquedas que no van en las hondas:', err.message);
     }
     try {
       console.log(`   Próxima corrida programada: ${describeNextRun()}`);

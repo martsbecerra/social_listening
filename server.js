@@ -730,7 +730,7 @@ const server = app.listen(PORT, () => {
   console.log(`   Tarifas de apidojo (APIDOJO_*, usd estimado hasta conciliar el real): ${require('./src/apifyCost').describeApidojoRates()}`);
   console.log(`   Búsquedas (SEARCH_WAIT_MS, SEARCH_RUN_TIMEOUT_SECS): ${describeSearchWait(resolveSearchWait())}`);
   console.log(`   Tope de las búsquedas (SEARCH_RESULTS_MAX, SEARCH_EXTRA_MAX_USD_PER_CYCLE): ${describeTopeConfig(resolveTopeConfig())}`);
-  console.log(`   Corridas hondas (MONITOR_DEEP_HOURS, MONITOR_DEEP_WINDOW): ${describeDeepConfig(resolveDeepConfig())}`);
+  console.log(`   Corridas hondas (MONITOR_DEEP_HOURS, MONITOR_DEEP_WINDOW, MONITOR_DEEP_SKIP): ${describeDeepConfig(resolveDeepConfig())}`);
   console.log(`   Alcance (REACH_*): ${describeReachRule(resolveReachRule())}`);
   console.log(
     `   Límites del análisis: COMMENTS_LIMIT (Apify, comentarios y respuestas)=${resolveCommentsLimit()}, COMMENTS_ANALYSIS_LIMIT (modelo)=${resolveMaxCommentsLimit()}, en tandas de ${BATCH_SIZE}; pide confirmación con más de ${confirmarDesde()} comentarios · X: X_COMMENTS_ANALYSIS_LIMIT=${resolveXMaxItems()}`

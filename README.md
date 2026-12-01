@@ -105,7 +105,7 @@ social_listening_app/
 │   ├── lastRun.js            # Resumen de la última corrida (traídas, nuevas, guardadas, destacadas, costo) para el Pipeline.
 │   ├── runStatus.js          # Estado de una corrida (ok | incompleta | cortada…) y los textos de qué falló, por fuente.
 │   ├── searchWait.js         # Espera de las búsquedas del monitoreo (SEARCH_WAIT_MS, SEARCH_RUN_TIMEOUT_SECS), validada al arrancar.
-│   ├── deepRun.js            # Corridas hondas: en qué horas del cron las búsquedas miran 7 días (MONITOR_DEEP_HOURS, MONITOR_DEEP_WINDOW).
+│   ├── deepRun.js            # Corridas hondas: en qué horas del cron las búsquedas miran 7 días (MONITOR_DEEP_HOURS, MONITOR_DEEP_WINDOW) y qué búsquedas no van en ellas (MONITOR_DEEP_SKIP).
 │   ├── busquedaTope.js       # Tope de resultados por término y techo de las segundas consultas (SEARCH_RESULTS_MAX, SEARCH_EXTRA_MAX_USD_PER_CYCLE).
 │   ├── stats.js              # Estadísticas: todos los bloques de un período (y el anterior) desde la base.
 │   ├── statsRoutes.js        # GET /api/monitoring/stats.
@@ -1866,6 +1866,13 @@ que no todas las corridas son hondas: se elige en qué horas del cron
   esta variable no hay corridas hondas y todo queda como siempre.
 - `MONITOR_DEEP_WINDOW=7 days`: la ventana honda. En una corrida honda es la
   ventana mínima de todas las búsquedas, en vez de `MONITOR_MIN_WINDOW`.
+- `MONITOR_DEEP_SKIP=gobierno porteño, gobierno de la ciudad`: búsquedas que
+  las hondas no consultan; van solo en las cortas y en "Actualizar ahora". No
+  cuentan como falla, y la corta siguiente retoma desde su última detección.
+  Vacía, las hondas consultan todas. Es para términos genéricos: del 24 al
+  30/11/2026 esas dos trajeron 525 de las 900 publicaciones nuevas por día y
+  solo por ellas llegó el 17 % de lo relevante (el 3 % de lo que nombra a Jorge
+  Macri). En las cortas traen poco: es un recorte de cobertura, a propósito.
 - Si pasaron más de 24 horas desde la última corrida honda terminada (la
   máquina estuvo apagada, o todavía no hubo ninguna), la próxima corrida
   programada es honda aunque no sea su hora.

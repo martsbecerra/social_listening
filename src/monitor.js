@@ -61,6 +61,7 @@ const { motivoDeFallo, motivoCorto } = require('./runStatus');
 const { searchWait } = require('./searchWait');
 const { usdForCall, maxUsdForSearch } = require('./apifyCost');
 const busquedaTope = require('./busquedaTope');
+const deepRun = require('./deepRun');
 const { runWithContext, getContext } = require('./usageContext');
 const progress = require('./monitoringProgress');
 const { resolveBackfillMax } = require('./backfillConfig');
@@ -182,16 +183,20 @@ function parseMinWindowMs(raw) {
  * hora) · 8 búsquedas · costo estimado US$ 1,42 (como mucho US$ 3,62 si
  * todas llenan su tope, más hasta US$ 2,00 en segundas consultas)". El
  * estimado sale de lo que trajo cada término en sus consultas recientes de
- * una ventana parecida (busquedaTope.estimarResultados).
+ * una ventana parecida (busquedaTope.estimarResultados). `soloCortas`: las
+ * que en esta honda no se consultan (MONITOR_DEEP_SKIP): "6 búsquedas (2 solo
+ * en las cortas: «gobierno porteño» y «gobierno de la ciudad»)".
  */
-function describirCostoDeLaCorrida(platformId, busquedas, { pasada, esHonda, extraMaxUsd = 0 } = {}) {
+function describirCostoDeLaCorrida(platformId, busquedas, { pasada, esHonda, extraMaxUsd = 0, soloCortas = [] } = {}) {
   const usd = (n) => `US$ ${Number(n || 0).toFixed(2).replace('.', ',')}`;
   const costo = busquedaTope.costoDeBusquedas(busquedas, (resultados) => maxUsdForSearch(resultados));
   const tipo = esHonda
     ? `corrida honda (ventana mínima de ${pasada.windowText}${pasada.motivoTexto ? `, ${pasada.motivoTexto}` : ''})`
     : 'corrida corta';
   return (
-    `[monitor] ${platformId}: ${tipo} · ${costo.n} ${costo.n === 1 ? 'búsqueda' : 'búsquedas'} · costo estimado ${usd(costo.estimado)} ` +
+    `[monitor] ${platformId}: ${tipo} · ${costo.n} ${costo.n === 1 ? 'búsqueda' : 'búsquedas'}` +
+    (soloCortas.length > 0 ? ` (${soloCortas.length} solo en las cortas: ${deepRun.listarTerminos(soloCortas)})` : '') +
+    ` · costo estimado ${usd(costo.estimado)} ` +
     `(como mucho ${usd(costo.techo)} si ${costo.n === 1 ? 'llena' : 'todas llenan'} su tope` +
     (Number(extraMaxUsd) > 0 ? `, más hasta ${usd(extraMaxUsd)} en segundas consultas` : '') +
     ')' +
@@ -200,6 +205,19 @@ function describirCostoDeLaCorrida(platformId, busquedas, { pasada, esHonda, ext
     // de otra ventana (en la primera honda, de las cortas): queda corto.
     (costo.sinVentanaParecida > 0 ? ` · ${costo.sinVentanaParecida} sin consultas de esa ventana: el estimado puede quedar corto` : '')
   );
+}
+
+/**
+ * Las búsquedas que una honda no consulta (MONITOR_DEEP_SKIP, src/deepRun.js).
+ * Si la lista las cubre todas se ignora, con aviso: la honda no buscaría nada.
+ * @returns {string[]}
+ */
+function busquedasSoloCortas(platformId, searches, skip) {
+  const { omitidas, todas } = deepRun.busquedasOmitidas(searches, skip);
+  if (todas) {
+    console.warn(`[monitor] ${platformId}: MONITOR_DEEP_SKIP cubre todas las búsquedas configuradas: se ignora y la honda las consulta igual.`);
+  }
+  return omitidas;
 }
 
 /**
@@ -1757,9 +1775,9 @@ function notConfiguredError(platform) {
  */
 async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) {
   // Corridas hondas (src/deepRun.js, lo decide el scheduler): `pasada` es {
-  // activas, honda, windowMs, windowText, motivoTexto }. En una honda la
-  // ventana mínima de las búsquedas es la honda. Sin `pasada`, o con las
-  // hondas apagadas, todo es como siempre.
+  // activas, honda, windowMs, windowText, motivoTexto, skip? }. En una honda
+  // la ventana mínima de las búsquedas es la honda y las de `skip` no se
+  // consultan. Sin `pasada`, o con las hondas apagadas, todo es como siempre.
   const hondasActivas = Boolean(pasada && pasada.activas);
   const esHonda = hondasActivas && Boolean(pasada.honda) && Number(pasada.windowMs) > 0;
   const all = loadConfigAll();
@@ -1859,8 +1877,14 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
     // posteos se suman a los candidatos de este ciclo; un término cuya
     // corrida anterior sigue corriendo no se vuelve a lanzar.
     const recovery = await recoverPendingSearchRuns(platform, platformId, { searches });
-    const searchesToRun = searches.filter((term) => !recovery.saltear.has(sourceKey(term)));
-    const searchesSkipped = searches.filter((term) => recovery.saltear.has(sourceKey(term)));
+    // Las que van solo en las corridas cortas (MONITOR_DEEP_SKIP): en una
+    // honda no se lanzan ni dejan fila (no es una falla), y su marca no se
+    // mueve: la corta siguiente retoma desde ahí. Lo suyo que hubiera quedado
+    // en Apify ya se levantó arriba.
+    const soloCortas = esHonda && canSearch ? busquedasSoloCortas(platformId, searches, pasada.skip) : [];
+    const buscables = searches.filter((term) => !soloCortas.includes(term));
+    const searchesToRun = buscables.filter((term) => !recovery.saltear.has(sourceKey(term)));
+    const searchesSkipped = buscables.filter((term) => recovery.saltear.has(sourceKey(term)));
 
     const detectionTotal =
       accountsToScrape.length + hashtagsToScrape.length + keywordsToSearch.length + (canSearch ? searchesToRun.length : 0);
@@ -1962,7 +1986,7 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
     if (hondasActivas) {
       const busquedas = sources.filter((source) => source.tipo === 'busqueda');
       if (busquedas.length > 0) {
-        console.log(describirCostoDeLaCorrida(platformId, busquedas, { pasada, esHonda, extraMaxUsd: topeConfig.extraMaxUsd }));
+        console.log(describirCostoDeLaCorrida(platformId, busquedas, { pasada, esHonda, extraMaxUsd: topeConfig.extraMaxUsd, soloCortas }));
       }
     }
 
@@ -2432,12 +2456,13 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
         throw platformError;
       }
       console.warn(`[monitor] ${platformId}: la corrida quedó incompleta (${code}); se sigue con las demás plataformas.`);
-    } else if (todasAvanzaron) {
+    } else if (todasAvanzaron && soloCortas.length === 0) {
       // Todas las fuentes de la red respondieron: se escribe también la
       // marca de la RED (`detection_last_success:<red>`), que es la que usa
       // el código anterior si se vuelve atrás, y se anota que este código
-      // la vio (ver migrateDetectionMarks). Si alguna fuente no avanzó, la
-      // marca de la red se queda donde estaba.
+      // la vio (ver migrateDetectionMarks). Si alguna fuente no avanzó, o no
+      // se consultó por ser una honda (MONITOR_DEEP_SKIP), la marca de la red
+      // se queda donde estaba.
       try {
         const iso = new Date(cycleNowMs).toISOString();
         db.setRefreshState(`detection_last_success:${platformId}`, iso);
