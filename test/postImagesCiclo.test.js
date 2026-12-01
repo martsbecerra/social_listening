@@ -27,6 +27,9 @@ const MEDIA = path.join(tmp, 'media');
 process.env.MONITORING_DB_PATH = DB_PATH;
 process.env.MONITORING_CONFIG_PATH = path.join(tmp, 'monitoring.json');
 process.env.MONITORING_X_CONFIG_PATH = path.join(tmp, 'monitoring-x.json');
+// El benchmark de este test es el camino por cuenta (scrapeAccount); el de
+// perfiles, que es el default, está en test/benchmarkPerfiles.test.js.
+process.env.BENCHMARK_MODE = 'posteos';
 process.env.MONITORING_MEDIA_DIR = MEDIA;
 fs.writeFileSync(
   process.env.MONITORING_CONFIG_PATH,

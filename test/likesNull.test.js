@@ -21,6 +21,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sl-likes-null-'));
 process.env.MONITORING_DB_PATH = path.join(tmp, 'monitoring.db');
 process.env.MONITORING_CONFIG_PATH = path.join(tmp, 'monitoring.json');
 process.env.MONITORING_X_CONFIG_PATH = path.join(tmp, 'monitoring-x.json');
+// El benchmark de este test es el camino por cuenta (scrapeAccount); el de
+// perfiles, que es el default, está en test/benchmarkPerfiles.test.js.
+process.env.BENCHMARK_MODE = 'posteos';
 // La regla del alcance (src/reachRule.js) con sus valores por defecto,
 // aunque el entorno traiga otros: colchón 2000 para likes y 300 para
 // comentarios, alto desde 1,5 y medio desde 1,1.

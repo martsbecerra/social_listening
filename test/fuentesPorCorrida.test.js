@@ -22,6 +22,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sl-fuentes-corrida-'));
 process.env.MONITORING_DB_PATH = path.join(tmp, 'monitoring.db');
 process.env.MONITORING_CONFIG_PATH = path.join(tmp, 'monitoring.json');
 process.env.MONITORING_X_CONFIG_PATH = path.join(tmp, 'monitoring-x.json');
+// El benchmark de este test es el camino por cuenta (scrapeAccount); el de
+// perfiles, que es el default, está en test/benchmarkPerfiles.test.js.
+process.env.BENCHMARK_MODE = 'posteos';
 delete process.env.SEARCH_ENRICH_LIMIT;
 delete process.env.SEARCH_RESULTS_LIMIT;
 delete process.env.MONITOR_LOOKBACK;
