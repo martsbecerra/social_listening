@@ -185,7 +185,8 @@ describe('con la base', { concurrency: false }, () => {
 
   test('monitor.js y el script de reclasificar marcan su fase', () => {
     const leer = (f) => fs.readFileSync(path.join(__dirname, '..', ...f.split('/')), 'utf8');
-    assert.match(leer('src/monitor.js'), /runWithContext\(\{ phase: 'clasificacion' \}, \(\) => evaluateRelevance\(/);
+    assert.match(leer('src/monitor.js'), /runWithContext\(\{ phase: visto\.descartar \? 'auditoria' : 'clasificacion' \}, \(\) =>\r?\n +evaluateRelevance\(/);
+    assert.match(leer('src/monitor.js'), /runWithContext\(\{ phase: 'filtro' \}, \(\) =>\r?\n +filtro\.revisar\(/);
     assert.match(leer('src/monitor.js'), /runWithContext\(\{ phase: 'backfill' \}, \(\) => backfillSinCandado\(/);
     assert.match(leer('scripts/reclasificar-corrida.js'), /runWithContext\(\{ phase: 'reclasificacion' \}/);
   });
