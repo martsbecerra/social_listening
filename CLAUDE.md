@@ -332,7 +332,18 @@ su marca.
   cara, 0,17). El costo real (`usd_real`) se concilia recién 10 minutos
   después de que TERMINÓ el run (`apifyCost.reconcileRealCosts`): una
   búsqueda honda corre más que eso y leída al cerrar su ciclo dejaba
-  guardado un cobro a medias. `server.js` valida las dos variables al
+  guardado un cobro a medias. `MONITOR_DEEP_SKIP` (decisión del dueño,
+  1/12/2026: términos genéricos): búsquedas que las hondas no consultan, solo
+  las cortas y "Actualizar ahora" (`deepRun.busquedasOmitidas`; viaja en
+  `pasada.skip`, solo en una honda). No se lanzan, no dejan fila en
+  `monitoring_run_sources` (no es una falla), su marca no se mueve (la corta
+  siguiente retoma desde ahí) y la marca de la RED tampoco avanza en esa
+  honda; lo que hubiera quedado en Apify se levanta igual
+  (`recoverPendingSearchRuns` recibe todas). Una lista que las cubre todas se
+  ignora. La línea del costo dice "6 búsquedas (2 solo en las cortas: …)" y
+  el arranque avisa lo que está mal (`deepRun.avisosDeSkip`). Con una
+  ventana de 1 día traen muy poco: es un recorte de cobertura, a propósito.
+  `server.js` valida las tres variables al
   arrancar. Test: `test/corridaHonda.test.js`.
 - **Cuánto dura un ciclo**: con `APIFY_MAX_CONCURRENT` 10 las ocho búsquedas
   corren a la vez; la detección dura como mucho `SEARCH_WAIT_MS`. Después,
