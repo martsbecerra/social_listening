@@ -521,6 +521,81 @@ Rama `filtro-barato`. Tests: `filtroBarato`, `filtroCiclo` y `filtroGastos`
 - `anthropicProvider.requestStructuredAnalysis` respeta `model`, como el de
   OpenRouter (antes lo ignoraba).
 
+## Cuenta del modelo caída y PC suspendida (diciembre 2026)
+
+Rama `cuenta-caida`, SDD en `openspec/changes/cuenta-caida/` (con la
+evidencia: las 2.879 "sin clasificar" de la #75 por el límite de gasto de
+Anthropic y los 25 horarios perdidos del 1 al 14/12/2026). Tests:
+`cuentaCaida`, `pendientesCiclo`, `corridaModelo`, `alertaModelo` y
+`despertar` (todos `test/<nombre>.test.js`); en `inicio`, las suspensiones.
+
+- **Cuenta caída** (`src/llm/errors.js`): SOLO sin saldo, límite de gasto o
+  clave rechazada; `err.cuentaCaida = { proveedor, motivo }` (`saldo` |
+  `limite` | `clave`). OpenRouter (`cuentaCaidaOpenRouter`, en
+  `mapOpenRouterHttpError`): 401; 402 (saldo, o `limit_source`
+  `openrouter_key_limit`: límite; `openrouter_in_flight_budget` NO); 403 con
+  `limit_source` o un texto de tope de gasto (la moderación, sin
+  `limit_source`, NO). Anthropic (`cuentaCaidaAnthropic`, en
+  `mapAnthropicError`): 401 y 403; 400 "credit balance is too low"; 400
+  "usage limits" ("You have reached your specified API usage limits", el
+  del 14/12); no se reintenta. Una falla suelta (cortada, tiempo, 429, 5xx,
+  red) sigue siendo "sin clasificar". Los textos (`textoCuentaCaida`) nombran
+  el proveedor y el motivo reales, nunca "Anthropic" fijo; el código del
+  registro es `CUENTA_CAIDA_SALDO` | `_LIMITE` | `_CLAVE`.
+- **Clasificador y filtro**: `clasificarPosteo` la devuelve con el
+  `unclassified` (`cuentaCaida`), sin el log de falla; `filtroBarato.preguntar`
+  y `revisar` la devuelven en vez de dejar pasar y no la cuentan como falla
+  (no apaga el filtro). `evaluateRelevance` y `decidirPosteo` la propagan
+  (también la del auditado: queda sin decidir entero). El backfill frena.
+- **El ciclo** (`monitor.runMonitoringCycle`): `cuentaCaida` es de la
+  CORRIDA (todas las redes: la cuenta es la misma). Antes de las nuevas,
+  `db.listPendientes(red, PENDIENTES_MAX_POR_CORRIDA)` (`src/pendientesConfig.js`,
+  1000, validada al arrancar) por `decidirPosteo` + `guardarEvaluado`, con los
+  términos de la pendiente y los de `search_seen`; la fila se borra al
+  decidir (y las copias de la foto si no se guardó). Con la cuenta caída, lo
+  que necesita el modelo (`necesitaModelo`: texto, o la foto de respaldo
+  encendida y portada) va a `dejarPendiente`: `db.guardarPendiente` (tabla
+  `posteos_pendientes`, PK plataforma + id, `datos` = el posteo en JSON) y
+  `search_seen` `pendiente` (solo búsquedas). `isNewPost` mira también la
+  tabla. Lo que no necesita el modelo sigue su camino. Las portadas de las
+  pendientes se bajan en el ciclo (`guardarFotosPendientes`, hasta 3000 y 10
+  min; las de poco texto primero; `posteos_pendientes.foto`); al guardarla,
+  la copia que ya está se anota con `markPostImageSaved`.
+- **El registro de la corrida**: una fila `tipo 'modelo'` (`estado` fallo,
+  `motivo` el código, `fuente` el proveedor, `items` las pendientes que
+  quedan, `nuevos` las que dejó esta corrida) y una `tipo 'clasificacion'`
+  (`motivo` SIN_CLASIFICAR, `items` las "sin clasificar" por fallas
+  sueltas). No son fuentes (`TIPOS_FUENTE` no cambió). Con cualquiera,
+  `estadoCorrida` da `incompleta`; `resumenFallidas` las pone PRIMERO
+  (`textosClasificacion`: "El modelo no respondió (límite de gasto de
+  OpenRouter): 2.879 publicaciones quedaron pendientes de clasificar"; lo de
+  las búsquedas sigue en el tooltip, el Pipeline y las líneas) y suma
+  `pendientes` y `sinClasificar`. `porPlataforma.<red>.modelo`,
+  `.sinClasificar` y `.pendientesClasificadas`. `db.sumSearchSeenByRun` no
+  cuenta las pendientes como clasificaciones.
+- **El log** (`scheduler.avisosCuentaCaida`): `[costo] AVISO: el modelo no
+  respondió (…): N publicaciones de instagram quedaron pendientes…` con qué
+  hacer. **El mail** (`src/alertaModelo.js`, `mailer.sendAlerta`,
+  `allowlist.listOperadores`): a los operadores, uno por incidente (marca
+  `alerta_modelo_caido` en `refresh_state`; se cierra con una corrida con
+  alguna llamada buena, `db.countLlmOkByRun`); el scheduler no lo espera; un
+  envío fallido se reintenta en la próxima corrida cortada. Sin variables del
+  `.env` ni claves en el mail.
+- **PC suspendida** (`src/despertar.js`, puro salvo `iniciarVigia`): el
+  vigía (cada 30 s; salto > 2 min) llama a `scheduler.alDespertar`, que anota
+  la suspensión (tabla `suspensiones`: desde, hasta, horarios perdidos, con
+  `horariosEntre` sobre `getNextRunAt`) y, si se perdió algún horario,
+  programa UNA corrida `trigger 'recuperacion'` a los 90 s; `decidirRecuperacion`
+  no la corre con otra en curso ni si ya arrancó una después del último
+  horario perdido (`db.getLastRunStartedAt`). `deepRun.decidirHonda` la
+  trata como programada pero solo por "atrasada", nunca por la hora;
+  `runMonitoringCycle` la trata como automática (un error de plataforma no se
+  tira). Al arrancar no se recupera nada. `/api/inicio` trae
+  `suspensionesHoy` y la línea de 24 h dice "PC suspendida" en un horario
+  que cayó adentro (solo texto). **Batería** (`src/energia.js`): al arrancar,
+  `Win32_Battery` por PowerShell; a batería, un aviso; nunca cambia la
+  configuración de energía (decisión del dueño).
+
 ## Ciclo de monitoreo: progreso real
 
 `src/monitoringProgress.js` guarda en memoria la fase del ciclo en curso
@@ -766,8 +841,10 @@ Windows lanza un PowerShell hijo, `scripts/keep-awake.ps1`, que pide
 ES_DISPLAY_REQUIRED)` sin permisos de administrador y se queda leyendo su
 stdin (pipe): cuando el server muere, el pipe se cierra y el hijo sale
 solo. `KEEP_AWAKE=0` lo apaga; fuera de Windows no hace nada; nunca tira.
-Los tests inyectan `spawnFn` y nunca lanzan PowerShell. Para dejar la app
-sola varios días: `scripts/iniciar-con-reinicio.bat` (reinicio automático,
+Los tests inyectan `spawnFn` y nunca lanzan PowerShell. Con la tapa cerrada o
+a batería Windows puede suspenderla igual: al despertar corre una de
+recuperación (`src/despertar.js`) y el arranque avisa si está a batería
+(`src/energia.js`). Para dejar la app sola varios días: `scripts/iniciar-con-reinicio.bat` (reinicio automático,
 log en `logs/`, QuickEdit apagado).
 
 ## Clasificación con contexto (LLM del monitoreo)
@@ -813,7 +890,9 @@ Macri ni a su gestión; si nombra a los dos, es relevante. El porqué va en el
 prompt: "porteño" también es de El Puerto de Santa María y de Valparaíso.
 Es una regla general con ejemplos (Feijóo, el PP, Andalucía, la cuenta de
 Sevilla), no una lista cerrada. Fallo del LLM o respuesta fuera del schema →
-`unclassified` → se guarda sin clasificar (`— sin clasificar (falló el
+`unclassified` → se guarda sin clasificar (salvo la cuenta caída: sin saldo,
+límite de gasto o clave, queda pendiente; ver "Cuenta del modelo caída y PC
+suspendida") (`— sin clasificar (falló el
 clasificador, relevancia sin verificar)`), nunca descarte silencioso;
 `relevant: false` sí descarta y se loguea `[clasificador] descartado (<red>)
 @cuenta <url>: <motivo>`. `matched_reason` = motivo base + ` · <motivo>`. X
