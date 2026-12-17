@@ -21,6 +21,10 @@
 //     guardadas de una fila de varias redes ("todas", "instagram,x") son las
 //     de todo el ciclo: no se le atribuyen a una red y van en null, como las
 //     de una fila sin cerrar.
+//   - suspensionesHoy (una para todas las redes): las veces que la PC estuvo
+//     suspendida con la app abierta y que tocan el día de hoy (desde y hasta,
+//     tabla suspensiones; src/despertar.js). La línea de 24 h dice "PC
+//     suspendida" en un horario que cayó adentro y no corrió.
 // Lo que depende de la app (registro de redes, scheduler) llega por
 // parámetro, para probarla sin levantar server.js.
 // ==========================================================================
@@ -89,7 +93,13 @@ function armarInicio({ listPlatformIds, getPlatform, cronPlatforms, nextRunAt, r
       }),
     };
   });
-  return { generadoEn: new Date(ahora).toISOString(), hoy, runHours: runHours(), redes };
+  let suspensionesHoy = [];
+  try {
+    suspensionesHoy = db.listSuspensionesBetween(desdeHoy, hastaHoy).map((s) => ({ desde: s.desde, hasta: s.hasta }));
+  } catch (err) {
+    console.error('[inicio] No se pudieron leer las suspensiones de hoy:', err.message);
+  }
+  return { generadoEn: new Date(ahora).toISOString(), hoy, runHours: runHours(), suspensionesHoy, redes };
 }
 
 /**
