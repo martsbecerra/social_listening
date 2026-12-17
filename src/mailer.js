@@ -11,6 +11,23 @@
 
 const nodemailer = require('nodemailer');
 
+// Fecha y hora de Buenos Aires en el asunto: con el mismo asunto, Gmail
+// junta todos los links en una sola conversación, y si esa conversación
+// estaba en la papelera, el link nuevo cae ahí también.
+const HORA_ASUNTO = new Intl.DateTimeFormat('es-AR', {
+  timeZone: 'America/Argentina/Buenos_Aires',
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+function asuntoMagicLink(fecha = new Date()) {
+  return `Tu link para entrar — Social Listening (${HORA_ASUNTO.format(fecha)})`;
+}
+
 let transporter = null;
 
 function smtpConfigError() {
@@ -55,7 +72,7 @@ async function sendMagicLinkEmail({ email, rawToken }) {
   await getTransporter().sendMail({
     from: process.env.SMTP_FROM || process.env.SMTP_USER,
     to: email,
-    subject: 'Tu link para entrar — Social Listening',
+    subject: asuntoMagicLink(),
     text: [
       'Hacé clic en este link para entrar. Vence en 15 minutos y se usa una sola vez.',
       '',
@@ -66,4 +83,4 @@ async function sendMagicLinkEmail({ email, rawToken }) {
   });
 }
 
-module.exports = { sendMagicLinkEmail };
+module.exports = { sendMagicLinkEmail, asuntoMagicLink };

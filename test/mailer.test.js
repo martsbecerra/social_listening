@@ -33,7 +33,7 @@ nodemailer.createTransport = (opciones) => {
   return transporte;
 };
 
-const { sendMagicLinkEmail } = require('../src/mailer');
+const { sendMagicLinkEmail, asuntoMagicLink } = require('../src/mailer');
 
 describe('mailer del magic link', { concurrency: false }, () => {
   beforeEach(() => {
@@ -55,7 +55,8 @@ describe('mailer del magic link', { concurrency: false }, () => {
     const mail = enviados[0];
     assert.equal(mail.to[0].address, 'persona@ejemplo.test');
     assert.equal(mail.from.address, 'remitente@ejemplo.test');
-    assert.equal(mail.subject, 'Tu link para entrar — Social Listening');
+    // El asunto lleva fecha y hora para que Gmail no lo junte con los links viejos.
+    assert.match(mail.subject, /^Tu link para entrar — Social Listening \(\d{2}\/\d{2},? \d{2}:\d{2}:\d{2}\)$/);
     // El token va codificado y la barra final de APP_BASE_URL no se duplica.
     assert.ok(
       mail.text.includes('https://escucha.ejemplo.test/login-verify.html?token=abc%2B%2F%3D123'),
@@ -67,5 +68,11 @@ describe('mailer del magic link', { concurrency: false }, () => {
     await sendMagicLinkEmail({ email: 'otra@ejemplo.test', rawToken: 't2' });
     assert.equal(pedidos.length, 1);
     assert.equal(enviados.length, 1);
+  });
+
+  test('el asunto usa la hora de Buenos Aires y cambia en cada envío', () => {
+    const asunto = asuntoMagicLink(new Date('2026-12-17T15:28:50Z'));
+    assert.match(asunto, /17\/12,? 12:28:50\)$/);
+    assert.notEqual(asunto, asuntoMagicLink(new Date('2026-12-17T15:28:51Z')));
   });
 });
