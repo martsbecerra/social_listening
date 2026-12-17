@@ -31,6 +31,8 @@ const { imageLimiter } = require('./postImages');
 const postImageSync = require('./postImageSync');
 const progress = require('./monitoringProgress');
 const deepRun = require('./deepRun');
+const { cuentaCaidaDeCodigo, textoCuentaCaida } = require('./llm/errors');
+const { resolvePendientesMax } = require('./pendientesConfig');
 
 // Corridas a las 8, 12, 16 y 20 (hora local del server): sin las de 0 y 4,
 // que costaban lo mismo y casi no traían nada. Configurable con MONITOR_CRON.
@@ -326,6 +328,39 @@ function resumenDelCiclo(runId, { quotaExceeded = false, errorCode = null } = {}
   return out;
 }
 
+/** Qué hay que hacer para que el modelo vuelva a responder, según el motivo. */
+const QUE_HACER = {
+  saldo: (p) => `hay que cargar saldo en ${p}`,
+  limite: (p) => `hay que subir el límite de gasto de ${p} (o esperar a que se renueve)`,
+  clave: (p) => `hay que revisar la clave de ${p}`,
+};
+
+/**
+ * El aviso del log cuando la cuenta del modelo no atendió en la corrida (las
+ * filas 'modelo' del registro, src/monitor.js): una línea `[costo] AVISO` por
+ * red, con el proveedor, el motivo, cuántas quedaron pendientes y qué hacer.
+ * Va al final, con la línea de costo: lo que se pagó en Apify está, lo que
+ * no se clasificó todavía no. [] si no pasó.
+ * @param {Array<object>} filas monitoring_run_sources de la corrida
+ * @param {{ pendientesMax?: number }} [options]
+ * @returns {string[]}
+ */
+function avisosCuentaCaida(filas, { pendientesMax = resolvePendientesMax() } = {}) {
+  const out = [];
+  for (const f of Array.isArray(filas) ? filas : []) {
+    if (f.tipo !== 'modelo' || f.estado !== 'fallo') continue;
+    const caida = cuentaCaidaDeCodigo(f.motivo, f.fuente) || { proveedor: f.fuente || 'el proveedor del modelo', motivo: null };
+    const n = Number(f.items) || 0;
+    const queHacer = (QUE_HACER[caida.motivo] || QUE_HACER.clave)(caida.proveedor || 'el proveedor del modelo');
+    out.push(
+      `[costo] AVISO: el modelo no respondió (${textoCuentaCaida(caida)}): ${n} ${n === 1 ? 'publicación' : 'publicaciones'} de ${f.plataforma} ` +
+        `${n === 1 ? 'quedó pendiente' : 'quedaron pendientes'} de clasificar, fuera del Monitoreo. Para que vuelva a clasificar, ${queHacer}; ` +
+        `la próxima corrida las clasifica primero (hasta ${pendientesMax} por corrida).`
+    );
+  }
+  return out;
+}
+
 /**
  * ¿La corrida que arranca en `nowMs` es honda o corta? (src/deepRun.js). Es
  * honda la programada que cae en una hora de MONITOR_DEEP_HOURS o, si pasaron
@@ -482,6 +517,12 @@ async function runCycleUnlocked(plataformas, trigger = 'manual') {
       const aviso = cacheWarning(extra.modelo);
       if (aviso) console.warn(aviso);
     }
+    // La cuenta del modelo caída: qué quedó pendiente y qué hay que hacer.
+    try {
+      for (const linea of avisosCuentaCaida(runId != null ? db.listRunSourcesOfRun(runId) : [])) console.warn(linea);
+    } catch (err) {
+      console.error('[costo] No se pudo armar el aviso del modelo:', err.message);
+    }
     // Costo real de las llamadas cuyo run terminó hace más de 10 minutos
     // (Apify asienta el cobro con demora): casi siempre las de ciclos
     // anteriores; las de este que terminaron recién quedan para el próximo.
@@ -637,6 +678,7 @@ module.exports = {
   getRunHours,
   getCurrentRunId,
   resumenDelCiclo,
+  avisosCuentaCaida,
   decidirPasada,
   describeNextRun,
   heartbeatDue,
