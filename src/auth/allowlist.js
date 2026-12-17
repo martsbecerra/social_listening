@@ -120,12 +120,28 @@ function isEmailAllowed(email, filePath = defaultFilePath()) {
   return getRole(email, filePath) !== null;
 }
 
+/**
+ * Los correos con rol operador (archivo y env, sin repetidos): a quién le
+ * llega la alerta del modelo caído (src/alertaModelo.js).
+ * @returns {string[]}
+ */
+function listOperadores(filePath = defaultFilePath()) {
+  const { entries } = readFileEntries(filePath);
+  const roles = new Map();
+  for (const entry of [...entries, ...entriesFromEnv()]) {
+    const antes = roles.get(entry.email);
+    if (!antes || ROLE_RANK[entry.role] > ROLE_RANK[antes]) roles.set(entry.email, entry.role);
+  }
+  return [...roles].filter(([, role]) => role === 'operador').map(([email]) => email);
+}
+
 module.exports = {
   ROLES,
   ROLE_RANK,
   DEFAULT_ROLE,
   normalizeEmail,
   isEmailAllowed,
+  listOperadores,
   getRole,
   resolveRole,
   defaultFilePath,

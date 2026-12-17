@@ -36,6 +36,7 @@ const deepRun = require('./deepRun');
 const { cuentaCaidaDeCodigo, textoCuentaCaida } = require('./llm/errors');
 const { resolvePendientesMax } = require('./pendientesConfig');
 const despertar = require('./despertar');
+const alertaModelo = require('./alertaModelo');
 
 // Corridas a las 8, 12, 16 y 20 (hora local del server): sin las de 0 y 4,
 // que costaban lo mismo y casi no traían nada. Configurable con MONITOR_CRON.
@@ -570,9 +571,13 @@ async function runCycleUnlocked(plataformas, trigger = 'manual') {
       const aviso = cacheWarning(extra.modelo);
       if (aviso) console.warn(aviso);
     }
-    // La cuenta del modelo caída: qué quedó pendiente y qué hay que hacer.
+    // La cuenta del modelo caída: qué quedó pendiente y qué hay que hacer, y
+    // la alerta por mail a los operadores (una por incidente; no se espera:
+    // si el envío falla o tarda, la corrida sigue igual).
     try {
-      for (const linea of avisosCuentaCaida(runId != null ? db.listRunSourcesOfRun(runId) : [])) console.warn(linea);
+      const filas = runId != null ? db.listRunSourcesOfRun(runId) : [];
+      for (const linea of avisosCuentaCaida(filas)) console.warn(linea);
+      if (runId != null) alertaModelo.despuesDeLaCorrida({ runId, filas }).catch(() => {});
     } catch (err) {
       console.error('[costo] No se pudo armar el aviso del modelo:', err.message);
     }

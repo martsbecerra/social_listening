@@ -975,6 +975,9 @@ const sumLlmCallsByRunStmt = db.prepare(`
          SUM(CASE WHEN con_cache = 1 AND ok = 1 THEN 1 ELSE 0 END) AS conCache
   FROM llm_calls WHERE run_id = ? AND fase = 'clasificacion'
 `);
+// Las llamadas al modelo que contestaron en una corrida (cualquier fase): la
+// alerta del modelo caído se cierra con una corrida que tiene alguna.
+const countLlmOkByRunStmt = db.prepare('SELECT COUNT(*) AS n FROM llm_calls WHERE run_id = ? AND ok = 1');
 // Lo que costó el primer filtro en una corrida (todas sus llamadas, también las fallidas).
 const sumFiltroUsdByRunStmt = db.prepare("SELECT SUM(usd) AS usd FROM llm_calls WHERE run_id = ? AND fase = 'filtro'");
 // Una fila por ciclo (cron o "Actualizar ahora"); los totales se completan
@@ -3380,6 +3383,11 @@ function registrarSuspension({ desde, hasta, horariosPerdidos = 0 }) {
   return Number(insertSuspensionStmt.run(String(desde), String(hasta), Math.max(0, Math.floor(Number(horariosPerdidos) || 0))).lastInsertRowid);
 }
 
+/** Cuántas llamadas al modelo de esa corrida contestaron (src/alertaModelo.js). */
+function countLlmOkByRun(runId) {
+  return Number(countLlmOkByRunStmt.get(runId).n) || 0;
+}
+
 /** Cuándo arrancó la última corrida (de cualquier red y de cualquier tipo), o null. */
 function getLastRunStartedAt() {
   const row = getLastRunStartedAtStmt.get();
@@ -4334,6 +4342,7 @@ module.exports = {
   registrarSuspension,
   listSuspensionesBetween,
   getLastRunStartedAt,
+  countLlmOkByRun,
   normalizarCuentaExcluida,
   listCuentasExcluidas,
   mapCuentasExcluidas,
