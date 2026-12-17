@@ -1334,11 +1334,13 @@ La D va sin SDD (decisión del dueño). De la E, en
   `openTab` marca `aria-selected` y corre la pastilla (`.pill`), muestra el
   `.tab-panel` (`#tab-<nombre>`, con `hidden`) y repite las `.rv`; el hash
   sigue siendo `#tab-monitoring` / `#tab-claims-map` / `#tab-analysis`.
-  Teclas 1-4 (el número de la solapa; no mientras se escribe ni con un
+  Orden (diciembre 2026, decisión del dueño): Monitoreo, Análisis de
+  publicación, Mapa, Estadísticas y Panorama; la tecla es el lugar en la
+  píldora. Teclas 1-5 (el número de la solapa; no mientras se escribe ni con un
   pop-up o modal abierto) y ← → con el foco en la píldora. Estadísticas es
   la 4 (solo Instagram): al abrirla, `openTab` llama a `openStats`, como al
-  Mapa con `refreshClaimsMap`; un botón con `aria-disabled` no abre nada. X: Monitoreo, Mapa y
-  Análisis, sin Estadísticas, y abre en Análisis. `main.js` también mide
+  Mapa con `refreshClaimsMap`; un botón con `aria-disabled` no abre nada. X: Monitoreo, Análisis y
+  Mapa, sin Estadísticas, y abre en Análisis. `main.js` también mide
   `--top` y atiende `#fuentes-busquedas` / `-cuentas` / `-palabras` /
   `-hashtags` (abre el Monitoreo, baja a esa caja, abre su campo de agregar
   con `panelOpenAdd` y lo enfoca; al cargar la página, recién en `load` y
@@ -1725,6 +1727,20 @@ La D va sin SDD (decisión del dueño). De la E, en
 - Pruebas de pantalla: servidor de prueba aparte (otro puerto, copia de la
   base, sin scheduler, sin Apify ni LLM), con capturas a 1366 y 375 px, en
   oscuro y con movimiento reducido.
+
+## Panorama (solapa 5 de Instagram, datos de ejemplo)
+
+Desde diciembre 2026, `instagram.html` tiene una quinta solapa, Panorama
+(tecla 5, `#tab-panorama`), sacada de la maqueta `jorgito_v7` (subida por el
+dueño, no versionada). **Por ahora todo es de ejemplo**: `public/js/panorama.js`
+genera los números con una semilla fija y no pide nada al servidor; la
+cabecera lo dice ("datos de ejemplo") y los botones que todavía no hacen
+nada (`data-demo`) muestran un aviso (`.toast`). `main.js` llama a
+`window.openPanorama` al abrirla: dibuja todo la primera vez y después
+rehace las columnas y las nubes (oculta mide 0). Estilos al final de
+`styles.css` (prefijo `pan`, `.vol`, `.hb`, `.geo`, `.quotes`, `.pd`); el
+diálogo de la publicación es `#postDlg`. Conectarla a datos reales es
+otro paso.
 
 ## Vista Feed del Monitoreo (solo Instagram)
 

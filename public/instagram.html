@@ -37,9 +37,10 @@
       <nav class="tabs" role="tablist" aria-label="Secciones">
         <span class="pill" aria-hidden="true"></span>
         <button type="button" role="tab" data-tab="monitoring" aria-controls="tab-monitoring" aria-selected="true"><span class="k">1</span>Monitoreo</button>
-        <button type="button" role="tab" data-tab="claims-map" aria-controls="tab-claims-map" aria-selected="false"><span class="k">2</span>Mapa</button>
-        <button type="button" role="tab" data-tab="analysis" aria-controls="tab-analysis" aria-selected="false"><span class="k">3</span>Análisis de publicación</button>
+        <button type="button" role="tab" data-tab="analysis" aria-controls="tab-analysis" aria-selected="false"><span class="k">2</span>Análisis de publicación</button>
+        <button type="button" role="tab" data-tab="claims-map" aria-controls="tab-claims-map" aria-selected="false"><span class="k">3</span>Mapa</button>
         <button type="button" role="tab" data-tab="stats" aria-controls="tab-stats" aria-selected="false"><span class="k">4</span>Estadísticas</button>
+        <button type="button" role="tab" data-tab="panorama" aria-controls="tab-panorama" aria-selected="false"><span class="k">5</span>Panorama</button>
       </nav>
       <div class="status">
         <a class="plat" href="dashboard.html" title="Elegir plataforma"><i class="ig" aria-hidden="true"></i><span class="plat-name">Instagram</span></a>
@@ -788,6 +789,164 @@
       </div>
     </div>
   </section>
+  <!-- ========================= Solapa nueva: Panorama ========================= -->
+  <section id="tab-panorama" class="tab-panel hidden" role="tabpanel" aria-label="Panorama">
+    <div class="head rv">
+      <div>
+        <h1>Panorama<span class="demo-chip">datos de ejemplo</span></h1>
+        <p>Qué se publicó sobre la Ciudad en Instagram y qué comentó la gente: cuánto, de qué, dónde y quién. Todo sobre el mismo período y el mismo tema.</p>
+      </div>
+      <div class="period">
+        <div class="seg" id="panPeriod" role="group" aria-label="Período">
+          <button type="button" data-days="7" aria-pressed="false">7 días</button>
+          <button type="button" data-days="30" aria-pressed="true" class="on">30 días</button>
+          <button type="button" data-days="90" aria-pressed="false">90 días</button>
+        </div>
+        <select class="field" id="panTema" aria-label="Tema"></select>
+      </div>
+    </div>
+
+    <div class="stats-body" id="panBody">
+      <div class="grid kpis five rv" id="panKpis"></div>
+
+      <div class="grid stats3 rv">
+        <div class="card wide">
+          <div class="ct">
+            <h2>Cuánto se habla</h2>
+            <div class="tools">
+              <span class="hint" id="panVolHint"></span>
+              <div class="seg" id="panVolSeg" role="group" aria-label="Qué cuenta el gráfico">
+                <button type="button" data-metric="pub" aria-pressed="true" class="on">Publicaciones</button>
+                <button type="button" data-metric="com" aria-pressed="false">Comentarios</button>
+              </div>
+            </div>
+          </div>
+          <svg class="vol" id="panVol" role="img"></svg>
+          <div class="legend gap-t12"><span><i class="bg-pos"></i>Positivo</span><span><i class="bg-neu"></i>Neutral</span><span><i class="bg-neg"></i>Negativo</span></div>
+        </div>
+        <div class="card pan-flex">
+          <div class="ct"><h2>Lectura del período</h2><span class="hint">resumen automático</span></div>
+          <ol class="lect" id="panLect"></ol>
+          <p class="note">Sale de los mismos números de esta pantalla: cambia con el período y con el tema.</p>
+        </div>
+      </div>
+
+      <div class="head sec rv">
+        <div>
+          <h2>Lo que se publica</h2>
+          <p>Las publicaciones que el monitoreo detectó y el modelo clasificó como relevantes: palabras, temas, lugares y cuentas.</p>
+        </div>
+      </div>
+
+      <div class="grid two pan-stretch rv">
+        <div class="card">
+          <div class="ct"><h2>Las palabras de las publicaciones</h2><span class="hint">tamaño = cantidad · color = tono predominante</span></div>
+          <div class="cloud" id="panCloudPub" aria-label="Palabras más usadas en las publicaciones del período"></div>
+          <div class="legend gap-t12"><span><i class="bg-pos"></i>Positivo</span><span><i class="bg-neg"></i>Negativo</span><span><i class="bg-neu"></i>Neutral: tantas positivas como negativas</span></div>
+        </div>
+        <div class="card">
+          <div class="ct">
+            <h2 id="panTemasTitle">Temas, de mayor a menor</h2>
+            <div class="tools" id="panTemasTools"></div>
+          </div>
+          <div class="hbs" id="panTemas"></div>
+        </div>
+      </div>
+
+      <div class="card rv">
+        <div class="ct"><h2>Dónde se habla</h2><span class="hint" id="panGeoHint"></span></div>
+        <div class="geo">
+          <div>
+            <h3>Mapa de comunas<small>esquema</small></h3>
+            <div class="tiles" id="panTiles"></div>
+            <div class="scale" aria-hidden="true"><span>menos</span><i></i><span>más</span></div>
+            <p class="note gap-t10">Cada cuadro es una comuna, ubicada más o menos donde está en la Ciudad. Un clic muestra sus barrios.</p>
+          </div>
+          <div>
+            <h3>Comunas<small>las 8 con más publicaciones</small></h3>
+            <div class="hbs" id="panComunas"></div>
+          </div>
+          <div>
+            <h3 id="panBarriosTitle"></h3>
+            <div class="hbs" id="panBarrios"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid who pan-stretch rv">
+        <div class="card">
+          <div class="ct">
+            <h2>Las publicaciones del período</h2>
+            <div class="tools">
+              <span class="hint" id="panPostHint"></span>
+              <div class="seg" id="panPostSeg" role="group" aria-label="Qué publicaciones mostrar">
+                <button type="button" data-mode="top" aria-pressed="true" class="on">Más interacción</button>
+                <button type="button" data-mode="ult" aria-pressed="false">Más recientes</button>
+              </div>
+            </div>
+          </div>
+          <div class="rank cols2" id="panPosts"></div>
+        </div>
+        <div class="card">
+          <div class="ct">
+            <h2>Quién habla</h2>
+            <div class="seg" id="panAccSeg" role="group" aria-label="Ordenar las cuentas por">
+              <button type="button" data-sort="seguidores" aria-pressed="true" class="on">Seguidores</button>
+              <button type="button" data-sort="publicaciones" aria-pressed="false">Publicaciones</button>
+            </div>
+          </div>
+          <div id="panAcc"></div>
+        </div>
+      </div>
+
+      <div class="head sec rv">
+        <div>
+          <h2>Lo que comenta la gente</h2>
+          <p>Los comentarios de las publicaciones del período: de qué hablan, con qué tono y qué piden.</p>
+        </div>
+      </div>
+
+      <div class="grid who pan-stretch rv">
+        <div class="card">
+          <div class="ct"><h2>Las palabras de los comentarios</h2><span class="hint">tamaño = cantidad · color = tono predominante</span></div>
+          <div class="cloud" id="panCloudCom" aria-label="Palabras más usadas en los comentarios del período"></div>
+          <div class="legend gap-t12"><span><i class="bg-pos"></i>Positivo</span><span><i class="bg-neg"></i>Negativo</span><span><i class="bg-neu"></i>Neutral: tantas positivas como negativas</span></div>
+        </div>
+        <div class="pan-col">
+          <div class="card">
+            <div class="ct"><h2>Tono de los comentarios</h2><span class="hint" id="panToneHint"></span></div>
+            <div class="stack big" id="panToneStack" aria-hidden="true"></div>
+            <div class="tone3" id="panTone3"></div>
+            <p class="note gap-t12" id="panToneNote"></p>
+          </div>
+          <div class="card">
+            <div class="ct"><h2>Qué pide la gente</h2><span class="hint">comentarios con un pedido</span></div>
+            <div class="hbs" id="panPedidos"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card rv">
+        <div class="ct">
+          <h2 id="panQuoteTitle">Los comentarios con más likes</h2>
+          <div class="tools">
+            <div class="seg" id="panQuoteSort" role="group" aria-label="Ordenar los comentarios por">
+              <button type="button" data-sort="likes" aria-pressed="true" class="on">Más likes</button>
+              <button type="button" data-sort="respuestas" aria-pressed="false">Más respuestas</button>
+            </div>
+            <div class="seg" id="panQuoteSeg" role="group" aria-label="Tono de los comentarios">
+              <button type="button" data-tone="" aria-pressed="true" class="on">Todos</button>
+              <button type="button" data-tone="positivo" aria-pressed="false">Positivos</button>
+              <button type="button" data-tone="neutral" aria-pressed="false">Neutrales</button>
+              <button type="button" data-tone="negativo" aria-pressed="false">Negativos</button>
+            </div>
+          </div>
+        </div>
+        <div class="quotes" id="panQuotes"></div>
+      </div>
+    </div>
+  </section>
+
   </main>
 
   <!-- "Volver arriba" del feed del Monitoreo (public/js/monitoringFeed.js):
@@ -815,6 +974,31 @@
        la lista desde la que se abrió (el feed, el flujo o "Se
        despegaron"). El <dialog> es el fondo oscuro; la ventana es
        .feed-pop-box. Solo el texto se desplaza; el pie queda fijo. -->
+  <!-- La publicación: se abre desde las listas y desde un comentario. -->
+  <dialog id="postDlg" class="pd" aria-labelledby="pdTitle">
+    <div class="pd-box">
+      <div class="pd-head">
+        <span class="av" id="pdAv" aria-hidden="true"></span>
+        <span><b id="pdWho"></b><small id="pdFollowers"></small></span>
+        <button type="button" class="pd-x" id="pdClose" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="pd-body">
+        <h3 id="pdTitle"></h3>
+        <div class="pd-tags" id="pdTags"></div>
+        <div class="pd-mt" id="pdMetrics"></div>
+        <div>
+          <div class="stack big" id="pdStack" aria-hidden="true"></div>
+          <div class="sb-lbl" id="pdStackLbl"></div>
+        </div>
+        <div class="pan-col" id="pdQuotes"></div>
+      </div>
+      <div class="pd-foot">
+        <button type="button" class="btn" data-demo="En la app, abre la solapa Análisis de publicación con este link ya cargado.">Analizar los comentarios</button>
+        <button type="button" class="btn primary" id="pdOpen">Abrir en Instagram ↗</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="feedPop" class="feed-pop" aria-labelledby="feedPopTitle">
     <button type="button" class="feed-pop-nav prev" id="feedPopPrev" aria-label="Posteo anterior">‹</button>
     <div class="feed-pop-box" id="feedPopBox">
@@ -854,6 +1038,7 @@
   <script src="js/monitoringPanel.js"></script>
   <script src="js/monitoringFlow.js"></script>
   <script src="js/stats.js"></script>
+  <script src="js/panorama.js"></script>
   <script src="js/topbar.js"></script>
   <script src="vendor/leaflet/leaflet.js"></script>
   <script src="js/claimsMap.js"></script>

@@ -23,9 +23,10 @@ const FOOTER_HTML = `
       <h4>Secciones</h4>
       <ul>
         <li><a href="instagram.html#tab-monitoring">Monitoreo</a></li>
-        <li><a href="instagram.html#tab-claims-map">Mapa de reclamos</a></li>
         <li><a href="instagram.html#tab-analysis">Análisis de publicación</a></li>
+        <li><a href="instagram.html#tab-claims-map">Mapa de reclamos</a></li>
         <li><a href="instagram.html#tab-stats">Estadísticas</a></li>
+        <li><a href="instagram.html#tab-panorama">Panorama</a></li>
       </ul>
     </div>
     <div>
