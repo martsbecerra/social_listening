@@ -11,9 +11,11 @@
 // `plataforma` y el ciclo se acota a esa sola.
 //
 // IMPORTANTE: esto SOLO corre mientras el proceso de Node quede abierto. Si
-// cerrás la terminal o la PC se suspende, esa corrida se saltea en silencio.
-// El día que se despliegue a un hosting siempre encendido, no hace falta
-// cambiar nada acá.
+// cerrás la terminal, esa corrida se saltea. Si la PC se suspende con la app
+// abierta, al despertar se anota la suspensión y, si se perdió algún
+// horario, corre UNA de recuperación (src/despertar.js, trigger
+// 'recuperacion'). El día que se despliegue a un hosting siempre encendido,
+// no hace falta cambiar nada acá.
 // ==========================================================================
 
 const cron = require('node-cron');
@@ -33,6 +35,7 @@ const progress = require('./monitoringProgress');
 const deepRun = require('./deepRun');
 const { cuentaCaidaDeCodigo, textoCuentaCaida } = require('./llm/errors');
 const { resolvePendientesMax } = require('./pendientesConfig');
+const despertar = require('./despertar');
 
 // Corridas a las 8, 12, 16 y 20 (hora local del server): sin las de 0 y 4,
 // que costaban lo mismo y casi no traían nada. Configurable con MONITOR_CRON.
@@ -191,7 +194,7 @@ function getNextRunAt(cronExpression, from = new Date()) {
  * (en las plataformas que lo soportan). Exportada aparte para poder
  * llamarla a mano (botón "Actualizar ahora").
  *
- * @param {{ ifBusy?: 'throw'|'skip', plataforma?: string, plataformas?: string[], trigger?: 'cron'|'manual' }} [options]
+ * @param {{ ifBusy?: 'throw'|'skip', plataforma?: string, plataformas?: string[], trigger?: 'cron'|'manual'|'recuperacion' }} [options]
  *   plataforma: acota el ciclo a esa sola (la solapa que apretó el botón).
  *   plataformas: lista explícita (el cron pasa cronPlatforms()). Sin
  *   ninguna de las dos corre todo el registro.
@@ -326,6 +329,56 @@ function resumenDelCiclo(runId, { quotaExceeded = false, errorCode = null } = {}
     console.error('[ciclo] No se pudo calcular el estado de la corrida:', err.message);
   }
   return out;
+}
+
+// La corrida de recuperación que espera arrancar (una a la vez).
+let recuperacionEnEspera = null;
+
+/**
+ * Lo que se hace al despertar la PC (src/despertar.js): anota la suspensión
+ * con los horarios del cron que se perdieron y, si hay alguno, programa UNA
+ * corrida de recuperación para dentro de ESPERA_RECUPERACION_MS (que vuelva
+ * la red), que se corre solo si para entonces no hay otra en curso ni hubo
+ * una después del último horario perdido. Nunca tira.
+ * @param {{ desde: number, hasta: number }} suspension
+ * @param {{ plataformas: string[], esperaMs?: number, correr?: Function }} options
+ * @returns {{ perdidos: number[], programada: boolean }}
+ */
+function alDespertar({ desde, hasta }, { plataformas, esperaMs = despertar.ESPERA_RECUPERACION_MS, correr = runCycle } = {}) {
+  const perdidos = despertar.horariosEntre(desde, hasta, (from) => getNextRunAt(getCronExpression(), from));
+  try {
+    db.registrarSuspension({ desde: new Date(desde).toISOString(), hasta: new Date(hasta).toISOString(), horariosPerdidos: perdidos.length });
+  } catch (err) {
+    console.error('[despertar] No se pudo anotar la suspensión:', err.message);
+  }
+  const lista = perdidos.slice(0, 6).map((ms) => fechaHoraLocal(new Date(ms))).join(', ') + (perdidos.length > 6 ? '…' : '');
+  console.log(
+    `[despertar] la PC estuvo suspendida de ${fechaHoraLocal(new Date(desde))} a ${fechaHoraLocal(new Date(hasta))} (${despertar.duracionTexto(hasta - desde)})` +
+      (perdidos.length > 0
+        ? `: no ${perdidos.length === 1 ? 'corrió 1 corrida programada' : `corrieron ${perdidos.length} corridas programadas`} (${lista})`
+        : ': no tocaba ninguna corrida programada')
+  );
+  if (perdidos.length === 0 || recuperacionEnEspera) return { perdidos, programada: false };
+  recuperacionEnEspera = setTimeout(() => {
+    recuperacionEnEspera = null;
+    let ultima = null;
+    try {
+      ultima = Date.parse(db.getLastRunStartedAt() || '');
+    } catch (err) {
+      console.error('[despertar] No se pudo leer la última corrida:', err.message);
+    }
+    const decision = despertar.decidirRecuperacion({ perdidos, ultimaCorridaInicioMs: Number.isFinite(ultima) ? ultima : null, enCurso: cycleInProgress });
+    if (!decision.correr) {
+      console.log(`[despertar] no se corre la de recuperación: ${despertar.motivoTexto(decision.motivo)}.`);
+      return;
+    }
+    console.log('[despertar] corrida de recuperación (una sola, por los horarios que no corrieron)');
+    Promise.resolve(correr({ ifBusy: 'skip', trigger: 'recuperacion', plataformas })).catch((err) => {
+      console.error('Error en la corrida de recuperación:', err.message);
+    });
+  }, esperaMs);
+  if (typeof recuperacionEnEspera.unref === 'function') recuperacionEnEspera.unref();
+  return { perdidos, programada: true };
 }
 
 /** Qué hay que hacer para que el modelo vuelva a responder, según el motivo. */
@@ -622,6 +675,10 @@ function startScheduler() {
     });
   });
 
+  // La PC suspendida con la app abierta: al despertar, la suspensión queda
+  // anotada y, si se perdió algún horario, corre una de recuperación.
+  despertar.iniciarVigia({ alDespertar: (suspension) => alDespertar(suspension, { plataformas }) });
+
   // Una vez por día, fuera de las horas de corrida: se borran las sesiones
   // revocadas o vencidas (src/auth/session.js). server.js también purga al
   // arrancar. Nunca tira.
@@ -679,6 +736,7 @@ module.exports = {
   getCurrentRunId,
   resumenDelCiclo,
   avisosCuentaCaida,
+  alDespertar,
   decidirPasada,
   describeNextRun,
   heartbeatDue,

@@ -35,6 +35,7 @@ const { resolveDeepConfig, describeDeepConfig } = require('./src/deepRun');
 const { resolveSessionConfig, describeSessionConfig } = require('./src/auth/sessionConfig');
 const { resolveBackfillMax } = require('./src/backfillConfig');
 const { resolvePendientesMax } = require('./src/pendientesConfig');
+const { leerEnergia, describeEnergia } = require('./src/energia');
 const { resolveRateLimitConfig, describeRateLimitConfig } = require('./src/rateLimits');
 const { resolveFotoConfig, describeFotoConfig } = require('./src/clasificadorFoto');
 const { resolveCacheConfig, describeCacheConfig } = require('./src/llm/cache');
@@ -749,6 +750,13 @@ const server = app.listen(PORT, () => {
   // Windows: que la máquina no se suspenda mientras la app corre (ver
   // src/keepAwake.js). Nunca tira; en otros sistemas no hace nada.
   startKeepAwake();
+  // A batería, Windows la puede suspender igual: se avisa (src/energia.js).
+  // Solo lee; no cambia la configuración de energía. Nunca tira.
+  leerEnergia().then((energia) => {
+    const linea = describeEnergia(energia);
+    if (linea && energia.aBateria) console.warn(linea);
+    else if (linea) console.log(linea);
+  });
   // Una sola vez (marca en refresh_state): los reclamos sin coordenadas o en
   // el (0,0) vuelven a USIG, sin esperar. Loguea "N de M ubicados".
   // Fase H: después, una sola vez (otra marca), el reproceso de los sin

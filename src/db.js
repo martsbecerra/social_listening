@@ -858,6 +858,22 @@ const listPendientesSinFotoStmt = db.prepare(`
 `);
 const setFotoPendienteStmt = db.prepare('UPDATE posteos_pendientes SET foto = ? WHERE plataforma = ? AND id = ?');
 
+// Las veces que la PC estuvo suspendida con la app abierta (diciembre 2026,
+// openspec/changes/cuenta-caida): las anota src/despertar.js al despertar,
+// con los horarios del cron que se perdieron. La línea de 24 h del inicio
+// dice "PC suspendida" en un horario que cae adentro.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS suspensiones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    desde TEXT NOT NULL,
+    hasta TEXT NOT NULL,
+    horarios_perdidos INTEGER NOT NULL DEFAULT 0
+  )
+`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_suspensiones_hasta ON suspensiones(hasta)');
+const insertSuspensionStmt = db.prepare('INSERT INTO suspensiones (desde, hasta, horarios_perdidos) VALUES (?, ?, ?)');
+const listSuspensionesStmt = db.prepare('SELECT desde, hasta, horarios_perdidos AS horariosPerdidos FROM suspensiones WHERE hasta > ? AND desde < ? ORDER BY desde');
+
 // Gasto en Apify (ver src/apifyCost.js): una fila por llamada a runActorSync
 // (src/apify.js) y una por ciclo de monitoreo (src/scheduler.js). Apify
 // cobra por item devuelto, así que `items` cuenta TODO lo que vino en el
@@ -1172,6 +1188,7 @@ const SEARCH_HISTORY_SCAN = 1500;
 // resultados (tres tarifas), apidojo por consulta. usdBest = lo que cobró
 // Apify si se sabe (usd_real), si no el estimado (usd).
 const OFFICIAL_ACTOR_SQL = "'apify~instagram-scraper'";
+const getLastRunStartedAtStmt = db.prepare('SELECT MAX(started_at) AS at FROM monitoring_runs');
 const insertMonitoringRunStmt = db.prepare(
   'INSERT INTO monitoring_runs (started_at, "trigger", plataforma, honda) VALUES (@startedAt, @trigger, @plataforma, @honda)'
 );
@@ -3358,6 +3375,22 @@ function fotoEnUso(plataforma, id) {
   return Boolean(isDetectedPostStmt.get(String(id), plataforma)) || countOtrosAnalisisDePostIdStmt.get(plataforma, String(id), -1).n > 0;
 }
 
+/** Anota una suspensión de la PC (src/despertar.js). @returns {number} id */
+function registrarSuspension({ desde, hasta, horariosPerdidos = 0 }) {
+  return Number(insertSuspensionStmt.run(String(desde), String(hasta), Math.max(0, Math.floor(Number(horariosPerdidos) || 0))).lastInsertRowid);
+}
+
+/** Cuándo arrancó la última corrida (de cualquier red y de cualquier tipo), o null. */
+function getLastRunStartedAt() {
+  const row = getLastRunStartedAtStmt.get();
+  return row && row.at ? row.at : null;
+}
+
+/** Las suspensiones que se pisan con [desdeIso, hastaIso). */
+function listSuspensionesBetween(desdeIso, hastaIso) {
+  return listSuspensionesStmt.all(String(desdeIso), String(hastaIso)).map((r) => ({ desde: r.desde, hasta: r.hasta, horariosPerdidos: Number(r.horariosPerdidos) || 0 }));
+}
+
 /** Las claves de refresh_state que empiezan con `prefix` (comparación exacta, sin comodines). */
 function listRefreshStateByPrefix(prefix) {
   return listRefreshStateByPrefixStmt.all({ prefix: String(prefix) }).map((row) => ({ key: row.key, value: row.value }));
@@ -4298,6 +4331,9 @@ module.exports = {
   listPendientesSinFoto,
   marcarFotoPendiente,
   fotoEnUso,
+  registrarSuspension,
+  listSuspensionesBetween,
+  getLastRunStartedAt,
   normalizarCuentaExcluida,
   listCuentasExcluidas,
   mapCuentasExcluidas,

@@ -201,11 +201,13 @@ function deepConfig(env = process.env) {
 function decidirHonda({ trigger = 'manual', now = Date.now(), lastDeepFinishedAt = null, config = deepConfig() } = {}) {
   const corta = { honda: false, motivo: null, windowMs: null, windowText: null };
   if (!config || !config.enabled) return corta;
-  // "Actualizar ahora" es siempre corta.
-  if (trigger !== 'cron') return corta;
+  // "Actualizar ahora" es siempre corta. La de recuperación al despertar la
+  // PC (src/despertar.js) es honda solo si pasaron más de 24 h desde la
+  // última honda, no por la hora.
+  if (trigger !== 'cron' && trigger !== 'recuperacion') return corta;
   const cuando = now instanceof Date ? now : new Date(now);
   const honda = (motivo) => ({ honda: true, motivo, windowMs: config.windowMs, windowText: config.windowText });
-  if (config.hours.includes(cuando.getHours())) return honda('hora');
+  if (trigger === 'cron' && config.hours.includes(cuando.getHours())) return honda('hora');
   const lastMs = Date.parse(lastDeepFinishedAt || '');
   if (!Number.isFinite(lastMs) || cuando.getTime() - lastMs > OVERDUE_MS) return honda('atrasada');
   return corta;
