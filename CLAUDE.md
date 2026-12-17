@@ -1334,11 +1334,13 @@ La D va sin SDD (decisión del dueño). De la E, en
   `openTab` marca `aria-selected` y corre la pastilla (`.pill`), muestra el
   `.tab-panel` (`#tab-<nombre>`, con `hidden`) y repite las `.rv`; el hash
   sigue siendo `#tab-monitoring` / `#tab-claims-map` / `#tab-analysis`.
-  Teclas 1-4 (el número de la solapa; no mientras se escribe ni con un
+  Orden (diciembre 2026, decisión del dueño): Monitoreo, Análisis de
+  publicación, Mapa, Estadísticas y Panorama; la tecla es el lugar en la
+  píldora. Teclas 1-5 (el número de la solapa; no mientras se escribe ni con un
   pop-up o modal abierto) y ← → con el foco en la píldora. Estadísticas es
   la 4 (solo Instagram): al abrirla, `openTab` llama a `openStats`, como al
-  Mapa con `refreshClaimsMap`; un botón con `aria-disabled` no abre nada. X: Monitoreo, Mapa y
-  Análisis, sin Estadísticas, y abre en Análisis. `main.js` también mide
+  Mapa con `refreshClaimsMap`; un botón con `aria-disabled` no abre nada. X: Monitoreo, Análisis y
+  Mapa, sin Estadísticas, y abre en Análisis. `main.js` también mide
   `--top` y atiende `#fuentes-busquedas` / `-cuentas` / `-palabras` /
   `-hashtags` (abre el Monitoreo, baja a esa caja, abre su campo de agregar
   con `panelOpenAdd` y lo enfoca; al cargar la página, recién en `load` y
