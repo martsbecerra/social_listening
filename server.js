@@ -34,6 +34,8 @@ const { resolveTopeConfig, describeTopeConfig } = require('./src/busquedaTope');
 const { resolveDeepConfig, describeDeepConfig } = require('./src/deepRun');
 const { resolveSessionConfig, describeSessionConfig } = require('./src/auth/sessionConfig');
 const { resolveBackfillMax } = require('./src/backfillConfig');
+const { resolvePendientesMax } = require('./src/pendientesConfig');
+const { leerEnergia, describeEnergia } = require('./src/energia');
 const { resolveRateLimitConfig, describeRateLimitConfig } = require('./src/rateLimits');
 const { resolveFotoConfig, describeFotoConfig } = require('./src/clasificadorFoto');
 const { resolveCacheConfig, describeCacheConfig } = require('./src/llm/cache');
@@ -48,6 +50,7 @@ try {
   resolveReachRule();
   resolveSessionConfig();
   resolveBackfillMax();
+  resolvePendientesMax();
   resolveRateLimitConfig();
   resolveFotoConfig();
   resolveFiltroConfig();
@@ -740,12 +743,20 @@ const server = app.listen(PORT, () => {
   );
   console.log(`   Sesión (SESSION_IDLE_MIN, SESSION_MAX_HOURS): ${describeSessionConfig(resolveSessionConfig())}`);
   console.log(`   Backfill de la clasificación: hasta BACKFILL_MAX=${resolveBackfillMax()} posteos por invocación, uno a la vez`);
+  console.log(`   Pendientes de clasificar (cuenta del modelo caída): hasta PENDIENTES_MAX_POR_CORRIDA=${resolvePendientesMax()} por corrida y por red, antes de las nuevas`);
   console.log(`   Límite de pedidos (RATE_LIMIT_*): ${describeRateLimitConfig(resolveRateLimitConfig())}`);
   console.log(`   Foto de respaldo del clasificador (CLASIFICAR_CON_FOTO, CLASIFICADOR_FOTO_MAX): ${describeFotoConfig(resolveFotoConfig())}`);
   console.log(`   Caché de las instrucciones del modelo (LLM_PROMPT_CACHE): ${describeCacheConfig(resolveCacheConfig())}\n`);
   // Windows: que la máquina no se suspenda mientras la app corre (ver
   // src/keepAwake.js). Nunca tira; en otros sistemas no hace nada.
   startKeepAwake();
+  // A batería, Windows la puede suspender igual: se avisa (src/energia.js).
+  // Solo lee; no cambia la configuración de energía. Nunca tira.
+  leerEnergia().then((energia) => {
+    const linea = describeEnergia(energia);
+    if (linea && energia.aBateria) console.warn(linea);
+    else if (linea) console.log(linea);
+  });
   // Una sola vez (marca en refresh_state): los reclamos sin coordenadas o en
   // el (0,0) vuelven a USIG, sin esperar. Loguea "N de M ubicados".
   // Fase H: después, una sola vez (otra marca), el reproceso de los sin

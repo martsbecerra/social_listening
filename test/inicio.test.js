@@ -74,6 +74,9 @@ before(() => {
   run.run(enArgentina('2026-10-23', 10, 30), null, 'manual', 'instagram', 0, null, 0); // se cayó el proceso: sin cerrar
   EN_CURSO = Number(run.run(enArgentina('2026-10-23', 14, 50), null, 'manual', 'instagram', 0, null, 0).lastInsertRowid); // en curso
   raw.close();
+  // La PC suspendida: de anoche a las 9 de hoy (no corrió la de las 8, según el inicio) y una de anteayer.
+  db.registrarSuspension({ desde: enArgentina('2026-10-22', 23, 10), hasta: enArgentina('2026-10-23', 9, 5), horariosPerdidos: 1 });
+  db.registrarSuspension({ desde: enArgentina('2026-10-21', 1), hasta: enArgentina('2026-10-21', 3), horariosPerdidos: 0 });
 });
 
 describe('GET /api/inicio', { concurrency: false }, () => {
@@ -94,6 +97,11 @@ describe('GET /api/inicio', { concurrency: false }, () => {
     assert.equal(ig.nextRunAt, PROXIMA.toISOString());
     assert.ok(ig.lastRun, 'la última corrida terminada');
     assert.equal(ig.lastRunAt, enArgentina('2026-10-23', 12, 3));
+  });
+
+  test('las suspensiones de la PC que tocan hoy, una lista para todas las redes', () => {
+    const r = inicioRoutes.armarInicio(deps);
+    assert.deepEqual(r.suspensionesHoy, [{ desde: enArgentina('2026-10-22', 23, 10), hasta: enArgentina('2026-10-23', 9, 5) }]);
   });
 
   test('una red fuera del cron no tiene próxima corrida, y sin benchmark no hay alcance', () => {

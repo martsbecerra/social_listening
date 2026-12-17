@@ -70,6 +70,8 @@ const { syncPostImages } = require('./postImageSync');
 // Por el objeto del módulo: los tests stubean imageForModel.
 const postImages = require('./postImages');
 const clasificadorFoto = require('./clasificadorFoto');
+const { codigoCuentaCaida, textoCuentaCaida } = require('./llm/errors');
+const { resolvePendientesMax } = require('./pendientesConfig');
 
 // MONITORING_CONFIG_PATH: solo para tests (tempfile), mismo patrón que
 // MONITORING_DB_PATH en db.js. En runtime normal es config/monitoring.json.
@@ -889,7 +891,8 @@ async function evaluateRelevance(post, keywords, { platform, onUsage, presupuest
 
   if (post.sourceType === 'keyword') {
     const term = post.sourceQuery || literalMatch;
-    const { title, sentiment, tema, unclassified } = await clasificarPosteo(post.caption, { platformLabel, pista: { busqueda: term }, autor: post.account, onUsage });
+    const { title, sentiment, tema, unclassified, cuentaCaida } = await clasificarPosteo(post.caption, { platformLabel, pista: { busqueda: term }, autor: post.account, onUsage });
+    if (cuentaCaida) return { relevant: false, unclassified: true, cuentaCaida };
     let base = 'Búsqueda por palabra clave';
     if (term) {
       base = String(term).startsWith('#')
@@ -909,6 +912,9 @@ async function evaluateRelevance(post, keywords, { platform, onUsage, presupuest
   // El autor va siempre (línea AUTOR): una cuenta de otro país es una señal
   // de afuera para el modelo, como @populares_sevilla.
   const result = await clasificarPosteo(post.caption, { platformLabel, pista, autor: post.account, onUsage, obtenerImagen, presupuestoFoto });
+  // La cuenta del modelo no atiende (sin saldo, límite de gasto, clave): no
+  // hubo decisión. Quien llama decide (el ciclo la deja pendiente).
+  if (result.cuentaCaida) return { relevant: false, unclassified: true, cuentaCaida: result.cuentaCaida };
 
   // Sin texto y sin portada (no se pudo bajar o se gastó el tope): no hubo
   // decisión del modelo, como antes de la foto de respaldo.
@@ -1006,13 +1012,18 @@ function nuevoFiltro() {
  *   clasificador ('clasificacion' en el ciclo); log: dónde van las líneas
  *   del filtro (console).
  * @returns {Promise<{ evaluation: object, filtro: string|null }>} filtro: la
- *   marca para search_seen.
+ *   marca para search_seen. Con la cuenta del modelo caída (sin saldo,
+ *   límite de gasto, clave; src/llm/errors.js) evaluation trae
+ *   `cuentaCaida` y no hubo decisión.
  */
 async function decidirPosteo(post, keywords, { filtro, platform, onUsage, presupuestoFoto, faseClasificacion = 'clasificacion', log = console }) {
   const etiqueta = `(${(platform && platform.label) || 'sin red'}) @${post.account || '?'} ${post.url || ''}`;
   const visto = await runWithContext({ phase: 'filtro' }, () =>
     filtro.revisar(post, { platformLabel: platform && platform.label ? platform.label : undefined, pista: pistaDe(post, keywords).pista, autor: post.account, onUsage })
   );
+  // Cuenta caída (src/llm/errors.js): ni el filtro ni el clasificador van a
+  // contestar. No hubo decisión.
+  if (visto.cuentaCaida) return { evaluation: { relevant: false, unclassified: true, cuentaCaida: visto.cuentaCaida }, filtro: null };
   if (visto.descartar && !visto.auditar) {
     log.log(`[filtro] descartado ${etiqueta}: ${visto.motivo}`);
     return { evaluation: { relevant: false, motivo: `filtro: ${visto.motivo}` }, filtro: visto.marca };
@@ -1021,6 +1032,9 @@ async function decidirPosteo(post, keywords, { filtro, platform, onUsage, presup
   const evaluation = await runWithContext({ phase: visto.descartar ? 'auditoria' : faseClasificacion }, () =>
     evaluateRelevance(post, keywords, { platform, onUsage, presupuestoFoto })
   );
+  // Un descarte del filtro que se iba a auditar y la cuenta se cayó: queda
+  // sin decidir entero (pendiente), no como descarte.
+  if (evaluation.cuentaCaida) return { evaluation, filtro: null };
   if (!visto.descartar) return { evaluation, filtro: visto.marca };
   const marca = filtro.resolverAuditoria(evaluation);
   if (marca === filtroBarato.MARCAS.RESCATADO) {
@@ -1061,7 +1075,69 @@ function postCodeOf(url) {
  */
 function isNewPost(post, platformId) {
   if (!post || !post.url) return false;
-  return !db.findExistingPostId(post.id, post.url) && !db.isSearchSeen(post.id, platformId);
+  // Una pendiente (la cuenta del modelo estaba caída) ya se vio: la clasifica
+  // la corrida siguiente desde posteos_pendientes, sin volver a pagarla.
+  return !db.findExistingPostId(post.id, post.url) && !db.isSearchSeen(post.id, platformId) && !db.isPendiente(post.id, post.url, platformId);
+}
+
+/**
+ * ¿Hace falta el modelo para decidir este posteo? Lo que no tiene texto y no
+ * va a mirar la foto se decide sin llamarlo (ver evaluateRelevance): con la
+ * cuenta caída, eso sigue su camino y no queda pendiente.
+ */
+function necesitaModelo(post) {
+  return hasCaption(post) || Boolean(post && post.sinTextoConfirmado && post.imageUrl && fotoDeRespaldoEncendida());
+}
+
+// Las copias de la portada de las pendientes (la tabla posteos_pendientes):
+// el link firmado de Instagram vence en días, y una pendiente puede esperar
+// más. Por ciclo, hasta este número y con este tope de tiempo para la tanda.
+const FOTOS_PENDIENTES_POR_CICLO = 3000;
+const FOTOS_PENDIENTES_MAX_MS = 10 * 60 * 1000;
+
+/**
+ * Baja la copia de la portada de las pendientes que no la tienen (las de poco
+ * texto primero: el modelo las va a mirar con la foto). Cero pedidos a
+ * Apify: el link ya vino en la respuesta. Nunca tira.
+ * @returns {Promise<{ intentadas: number, guardadas: number }>}
+ */
+async function guardarFotosPendientes(platformId, deps = {}) {
+  const out = { intentadas: 0, guardadas: 0 };
+  try {
+    if (!postImages.isEnabled()) return out;
+    const lista = db.listPendientesSinFoto(platformId, deps.max || FOTOS_PENDIENTES_POR_CICLO);
+    if (lista.length === 0) return out;
+    lista.sort((a, b) => Number(clasificadorFoto.textoCorto(b.caption)) - Number(clasificadorFoto.textoCorto(a.caption)));
+    const items = lista.map((p) => ({ plataforma: platformId, id: p.id, url: p.imageUrl }));
+    out.intentadas = items.length;
+    await postImages.savePostImages(items, {
+      ...deps,
+      maxBatchMs: deps.maxBatchMs || FOTOS_PENDIENTES_MAX_MS,
+      onResult: (result, index) => {
+        const estado = result.ok ? 'ok' : result.retry ? 'pendiente' : result.status || 'error';
+        if (result.ok) out.guardadas += 1;
+        return db.marcarFotoPendiente(platformId, items[index].id, estado);
+      },
+    });
+    if (out.intentadas > 0) {
+      console.log(`[imagenes] ${platformId}: ${out.guardadas} de ${out.intentadas} portadas de publicaciones pendientes guardadas`);
+    }
+  } catch (err) {
+    console.error(`[imagenes] ${platformId}: no se pudieron guardar las portadas de las pendientes:`, err.message);
+  }
+  return out;
+}
+
+/** Borra las copias de la foto de ese id si nadie más las usa. Nunca tira. */
+function borrarCopiasSiLibres(platformId, id) {
+  try {
+    if (db.fotoEnUso(platformId, id)) return;
+    const paths = postImages.imagePaths(platformId, String(id));
+    if (!paths) return;
+    for (const f of [paths.thumb, paths.full]) fs.rmSync(f, { force: true });
+  } catch (err) {
+    console.error(`[imagenes] (${platformId}) ${id}: no se pudieron borrar las copias:`, err.message);
+  }
 }
 
 /** La config de la foto de respaldo (src/clasificadorFoto.js); mal escrita, apagada (la valida server.js al arrancar). */
@@ -1793,7 +1869,23 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
   // Un error de plataforma se le tira al usuario solo en una corrida MANUAL
   // de esa sola plataforma ("Actualizar ahora" en su solapa). En el cron,
   // aunque MONITOR_PLATFORMS lo deje en una sola, se anota y el ciclo sigue.
-  const singlePlatformRun = trigger !== 'cron' && Boolean(plataformas && plataformas.length === 1);
+  // La de recuperación al despertar la PC (src/despertar.js) es automática
+  // como la del cron.
+  const automatica = trigger === 'cron' || trigger === 'recuperacion';
+  const singlePlatformRun = !automatica && Boolean(plataformas && plataformas.length === 1);
+
+  // La cuenta del modelo caída (sin saldo, límite de gasto, clave rechazada;
+  // src/llm/errors.js): con el primer aviso, la corrida deja de llamar al
+  // modelo en TODAS sus redes (la cuenta es la misma) y lo que falta queda
+  // pendiente (posteos_pendientes). Apify sigue: lo traído no se pierde.
+  let cuentaCaida = null;
+  const avisarCuentaCaida = (caida, platformId) => {
+    if (cuentaCaida) return;
+    cuentaCaida = caida;
+    console.warn(
+      `[monitor] ${platformId}: el modelo no respondió (${textoCuentaCaida(caida)}). La corrida deja de llamarlo: lo que falta clasificar queda pendiente y se clasifica primero en la próxima corrida.`
+    );
+  };
 
   let checked = 0;
   const newPosts = [];
@@ -2308,12 +2400,118 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
     // por evaluateRelevance. Los ya guardados solo se refrescan gratis, y los
     // que una corrida anterior ya decidió (search_seen) no se vuelven a
     // evaluar: antes sí, y cada corrida pagaba de nuevo sus descartados.
-    progress.startPhase('Clasificando relevancia', newIds.size);
+    // Lo que quedó pendiente en corridas anteriores (la cuenta del modelo
+    // estaba caída) va PRIMERO, con la regla del ciclo: lo relevante entra y
+    // lo no relevante se descarta. Hasta PENDIENTES_MAX_POR_CORRIDA por red y
+    // por corrida; lo demás, en la siguiente.
+    let pendientes = [];
+    if (!cuentaCaida) {
+      try {
+        pendientes = db.listPendientes(platformId, resolvePendientesMax());
+      } catch (err) {
+        console.error(`[monitor] ${platformId}: no se pudieron leer las publicaciones pendientes:`, err.message);
+      }
+    }
+    progress.startPhase('Clasificando relevancia', newIds.size + pendientes.length);
     const cycleRunId = (getContext() || {}).runId ?? null;
 
     // Posteos nuevos de esta plataforma que vinieron con link de imagen: su
     // foto se baja al terminar de guardarlos (más abajo).
     const newPostImages = [];
+    // Las que guardó el clasificador "sin clasificar" (una falla suelta: no
+    // la cuenta caída): la corrida no queda "ok".
+    let sinClasificar = 0;
+    // Las que esta corrida dejó pendientes (cuenta caída) y cómo le fue a
+    // las que venían de antes.
+    let pendientesNuevas = 0;
+    const deAntes = { clasificadas: 0, relevantes: 0, descartadas: 0 };
+
+    const dejarPendiente = (post) => {
+      try {
+        const terminos = termsById.get(String(post.id)) || null;
+        db.guardarPendiente({ plataforma: platformId, post, terminos, runId: cycleRunId, motivo: codigoCuentaCaida(cuentaCaida), proveedor: cuentaCaida.proveedor });
+        // Anotado como visto: el detalle no se vuelve a pagar y la búsqueda
+        // que lo vuelva a traer solo le suma el término.
+        if (post.sourceType === 'search') markSearchSeen(post, platformId, 'pendiente', { runId: cycleRunId, terminos });
+        pendientesNuevas += 1;
+      } catch (err) {
+        console.error(`[monitor] (${platformId}) no se pudo dejar pendiente ${post.id}:`, err.message);
+      }
+    };
+
+    for (const pendiente of pendientes) {
+      if (cuentaCaida) break;
+      const post = pendiente.post;
+      if (!post || post.id == null) {
+        db.borrarPendiente(platformId, pendiente.id);
+        progress.tick();
+        continue;
+      }
+      // Guardada mientras tanto (otra corrida, el mismo posteo por otra fuente).
+      if (db.findExistingPostId(post.id, post.url)) {
+        db.borrarPendiente(platformId, pendiente.id);
+        progress.tick();
+        continue;
+      }
+      const motivoExcluidaAntes = motivoDeExclusion(post, excluidas);
+      if (motivoExcluidaAntes) {
+        excluir(post, motivoExcluidaAntes);
+        db.borrarPendiente(platformId, pendiente.id);
+        borrarCopiasSiLibres(platformId, post.id);
+        progress.tick();
+        continue;
+      }
+      let llmUsd = null;
+      const onUsage = (usage) => {
+        const cost = Number(usage && usage.costUsd);
+        if (usage && usage.costUsd != null && Number.isFinite(cost)) llmUsd = (llmUsd || 0) + cost;
+      };
+      const { evaluation, filtro: marcaFiltro } = await decidirPosteo(post, plainKeywords, { filtro, platform, onUsage, presupuestoFoto });
+      progress.tick();
+      if (evaluation.cuentaCaida) {
+        // Sigue pendiente, tal como estaba.
+        avisarCuentaCaida(evaluation.cuentaCaida, platformId);
+        break;
+      }
+      deAntes.clasificadas += 1;
+      if (evaluation.unclassified) sinClasificar += 1;
+      // Los términos que la trajeron: los de cuando quedó pendiente y los que
+      // la volvieron a traer mientras esperaba (search_seen).
+      let terminos = pendiente.terminos;
+      try {
+        const visto = post.sourceType === 'search' ? db.getSearchSeen(post.id, platformId) : null;
+        if (visto) terminos = [...new Set([...terminos, ...visto.terminos])];
+      } catch {
+        // sin search_seen, los de la pendiente
+      }
+      const guardado = guardarEvaluado(post, evaluation, {
+        platform,
+        platformId,
+        terminos: terminos.length > 0 ? terminos : null,
+        llmUsd,
+        runId: cycleRunId,
+        filtro: marcaFiltro,
+      });
+      db.borrarPendiente(platformId, pendiente.id);
+      if (!guardado) {
+        deAntes.descartadas += 1;
+        borrarCopiasSiLibres(platformId, post.id);
+        continue;
+      }
+      deAntes.relevantes += 1;
+      newPosts.push(guardado);
+      // La copia de la portada se bajó mientras esperaba: se anota. Si no
+      // está, se baja ahora con el link (si todavía vale).
+      if (postImages.hasLocalCopy(platformId, String(post.id))) {
+        try {
+          db.markPostImageSaved(String(post.id), platformId, { sourceUrl: post.imageUrl || null });
+        } catch (err) {
+          console.error(`[imagenes] (${platformId}) ${post.id}: no se pudo anotar la copia:`, err.message);
+        }
+      } else if (post.imageUrl) {
+        newPostImages.push({ id: post.id, url: post.imageUrl });
+      }
+    }
 
     for (const post of seenInThisRun.values()) {
       // Por id o por url: si el scraper cambia el campo con el que armamos el
@@ -2351,6 +2549,14 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
         continue;
       }
 
+      // Con la cuenta del modelo caída, lo que necesita el modelo queda
+      // pendiente sin llamarlo.
+      if (cuentaCaida && necesitaModelo(post)) {
+        dejarPendiente(post);
+        progress.tick();
+        continue;
+      }
+
       // Lo que costó clasificarlo (estimado por el proveedor), para la fila
       // de search_seen: el rendimiento de cada término se mide con eso.
       let llmUsd = null;
@@ -2360,6 +2566,12 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
       };
       const { evaluation, filtro: marcaFiltro } = await decidirPosteo(post, plainKeywords, { filtro, platform, onUsage, presupuestoFoto });
       progress.tick();
+      if (evaluation.cuentaCaida) {
+        avisarCuentaCaida(evaluation.cuentaCaida, platformId);
+        dejarPendiente(post);
+        continue;
+      }
+      if (evaluation.unclassified) sinClasificar += 1;
       if (evaluation.relevant) relevantNew += 1;
       else discardedNew += 1;
 
@@ -2378,12 +2590,49 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
     }
     // Resumen de la fase para la pantalla, antes de que arranque la de fotos.
     const totalExcluidas = [...excluidasPorCuenta.values()].reduce((s, n) => s + n, 0);
+    let quedanPendientes = 0;
+    try {
+      quedanPendientes = db.contarPendientes(platformId);
+    } catch {
+      quedanPendientes = pendientesNuevas;
+    }
     progress.setPhaseSummary('Clasificando relevancia', {
       label: 'Relevancia',
       detail:
         `${plural(relevantNew, 'relevante', 'relevantes')}, ${plural(discardedNew, 'descartado', 'descartados')}` +
-        (totalExcluidas > 0 ? `, ${totalExcluidas} de cuentas excluidas` : ''),
+        (totalExcluidas > 0 ? `, ${totalExcluidas} de cuentas excluidas` : '') +
+        (deAntes.clasificadas > 0 ? ` · de corridas anteriores: ${deAntes.relevantes} relevantes, ${deAntes.descartadas} descartadas` : '') +
+        (cuentaCaida ? ` · el modelo no respondió (${textoCuentaCaida(cuentaCaida)}): ${plural(quedanPendientes, 'queda 1 pendiente', `quedan ${quedanPendientes} pendientes`)}` : ''),
     });
+    if (deAntes.clasificadas > 0) {
+      porPlataforma[platformId].pendientesClasificadas = { ...deAntes };
+      console.log(
+        `[monitor] ${platformId}: ${deAntes.clasificadas} publicaciones pendientes de corridas anteriores clasificadas: ${deAntes.relevantes} relevantes, ${deAntes.descartadas} descartadas` +
+          (quedanPendientes > 0 && !cuentaCaida ? `; quedan ${quedanPendientes} para la próxima corrida` : '')
+      );
+    }
+    // La corrida no queda "ok" si el modelo no respondió o si algo quedó sin
+    // clasificar (src/runStatus.js): una fila más en el registro de la corrida.
+    if (cuentaCaida && (pendientesNuevas > 0 || quedanPendientes > 0)) {
+      porPlataforma[platformId].modelo = { proveedor: cuentaCaida.proveedor, motivo: cuentaCaida.motivo, nuevas: pendientesNuevas, pendientes: quedanPendientes };
+      const fila = abrirFuente({
+        plataforma: platformId,
+        tipo: 'modelo',
+        fuente: cuentaCaida.proveedor,
+        clave: 'modelo',
+        estado: 'fallo',
+        motivo: codigoCuentaCaida(cuentaCaida),
+        detalle: `el modelo no respondió (${textoCuentaCaida(cuentaCaida)})`,
+        items: quedanPendientes,
+        nuevos: pendientesNuevas,
+      });
+      actualizarFuente(fila, { estado: 'fallo' });
+    }
+    if (sinClasificar > 0) {
+      porPlataforma[platformId].sinClasificar = sinClasificar;
+      const fila = abrirFuente({ plataforma: platformId, tipo: 'clasificacion', fuente: 'clasificador', clave: 'clasificacion', estado: 'fallo', motivo: 'SIN_CLASIFICAR', items: sinClasificar });
+      actualizarFuente(fila, { estado: 'fallo' });
+    }
     if (totalExcluidas > 0) {
       porPlataforma[platformId].excluidas = totalExcluidas;
       console.log(
@@ -2410,6 +2659,8 @@ async function runMonitoringCycle({ plataformas, trigger, pasada = null } = {}) 
     // por URL). Nunca tira ni frena el ciclo; una plataforma sin fotos (X) o
     // POST_IMAGES=0 no hace nada.
     await syncPostImages(platformId, newPostImages);
+    // Y las portadas de las pendientes (el link vence; ver guardarFotosPendientes).
+    await guardarFotosPendientes(platformId);
 
     // Los posteos de las búsquedas levantadas ya pasaron por la tubería:
     // recién ahora sus filas dejan de estar pendientes.
@@ -2551,6 +2802,13 @@ async function backfillSinCandado(platformId, max) {
       obtenerImagen: () => postImages.imageForModel({ plataforma: platformId, id: row.id }),
       presupuestoFoto,
     });
+    // La cuenta del modelo no atiende (sin saldo, límite de gasto, clave):
+    // las que faltan quedan para la próxima, sin seguir llamándolo.
+    if (r.cuentaCaida) {
+      stillPending += pending.length - i;
+      console.warn(`[monitor] backfill (${platformId}): el modelo no respondió (${textoCuentaCaida(r.cuentaCaida)}); se frena acá.`);
+      break;
+    }
 
     if (row.title != null) {
       // Ya clasificado, solo le falta el tema: se completa ESO. Título,
@@ -2630,4 +2888,6 @@ module.exports = {
   // El filtro y el clasificador como en el ciclo: lo usa la reclasificación
   // de una corrida (scripts/reclasificar-corrida.js).
   decidirPosteo,
+  guardarFotosPendientes,
+  necesitaModelo,
 };

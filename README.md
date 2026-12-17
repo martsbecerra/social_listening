@@ -96,7 +96,7 @@ social_listening_app/
 │   ├── postImageSync.js      # Fotos dentro del ciclo: baja las que faltan y anota el resultado en la base.
 │   ├── postImageRoutes.js    # Ruta de la imagen (detrás del login) y el campo image del listado de posteos.
 │   ├── classifier.js         # Relevancia + título + sentimiento + motivo de cada posteo (una llamada, mismo modelo que el análisis; con la portada de respaldo si el texto no alcanza), para todas las redes.
-│   ├── mailer.js             # Envío de emails (alertas + magic link).
+│   ├── mailer.js             # Envío de emails: el magic link y la alerta del modelo caído.
 │   ├── auth/                 # Allowlist con roles, magic link, sesión en SQLite (y sus topes), rate limit, gate, requireRole y las rutas de /api/auth.
 │   ├── backfillConfig.js     # BACKFILL_MAX: el tope de posteos por invocación del backfill.
 │   ├── envEntero.js          # Lee un entero positivo del .env (los chequeos del arranque).
@@ -116,6 +116,10 @@ social_listening_app/
 │   ├── httpSecurity.js       # Seguridad HTTP: helmet con la CSP, no-store en /api, trust proxy, el manejador de errores y los handlers del proceso.
 │   ├── rateLimits.js         # Límite de pedidos (express-rate-limit): general, sondeo, fotos, resumen, gasto y rechazados.
 │   ├── filtroBarato.js       # Filtro previo de las búsquedas con un modelo barato: solo aparta lo que con seguridad no interesa, con auditoría.
+│   ├── pendientesConfig.js   # PENDIENTES_MAX_POR_CORRIDA: cuántas pendientes (la cuenta del modelo estaba caída) clasifica cada corrida.
+│   ├── alertaModelo.js       # El mail a los operadores cuando la cuenta del modelo no responde (uno por incidente).
+│   ├── despertar.js          # La PC suspendida: el vigía del reloj, los horarios que no corrieron y la corrida de recuperación.
+│   ├── energia.js            # ¿La notebook está a batería? (solo lee; el aviso del arranque).
 │   ├── clasificadorFoto.js   # La foto de respaldo del clasificador: cuándo (texto útil < 40), el tope por ciclo y su config.
 │   ├── exclusionesRoutes.js  # Cuentas excluidas: GET (lector), POST y DELETE (operador).
 │   ├── healthRoutes.js       # GET /health (sin sesión ni límite): el chequeo de Railway.
@@ -2735,6 +2739,11 @@ del tope. Las 14 que quedaron sin clasificar en noviembre fueron todas así
 es de **2000**: es un techo, se paga lo que el modelo usa, y no se le pide
 menos razonamiento.
 
+**Cuando no es una publicación sino la cuenta** (diciembre 2026): sin saldo,
+con el límite de gasto lleno o con la clave rechazada, la corrida no guarda
+nada "sin clasificar": deja de llamar al modelo y lo que falta queda
+pendiente, fuera del Monitoreo. Ver "Cuando la cuenta del modelo no responde".
+
 ### Foto de respaldo, "porteño" de otro país y cuentas excluidas (noviembre 2026)
 
 Rama `clasificacion-foto-y-exclusiones`. Tests: `clasificarConFoto`,
@@ -2902,6 +2911,77 @@ seguidas lo apagan por lo que queda de esa corrida.
   relevantes perdidas, 557 y 552 de 641 no relevantes descartadas. A ciegas,
   sobre otras 624 relevantes: 2 descartadas, las dos nombraban a Jorge Macri
   (de ahí que hoy vayan directo). La medida de verdad es la auditoría.
+
+### Cuando la cuenta del modelo no responde (diciembre 2026)
+
+El 14/12/2026 el límite de gasto mensual de Anthropic dejó a la corrida #75
+con 2.879 publicaciones "sin clasificar": cada una se guardó en el Monitoreo
+sin título ni tono, y nadie se enteró hasta mirar la pantalla. Una falla así
+no es de una publicación: es la **cuenta** del modelo la que no atiende, y
+seguir llamándolo solo llena el Monitoreo de ruido. Rama `cuenta-caida`, SDD
+en `openspec/changes/cuenta-caida/`.
+
+- **Qué es "cuenta caída"** (`src/llm/errors.js`): sin saldo, con un límite de
+  gasto lleno o con la clave rechazada, con la misma regla en los dos
+  proveedores. OpenRouter: 401 (clave), 402 (saldo, o el tope de la clave que
+  no alcanza) y 403 con `error.metadata.limit_source` (un tope de gasto de la
+  clave, del espacio de trabajo o de la cuenta); el 402 por gasto en vuelo y
+  el 403 de la moderación no lo son. Anthropic: 401 y 403 (clave), el 400
+  "credit balance is too low" (saldo) y el 400 "You have reached your
+  specified API usage limits" (límite; Anthropic deja de reintentarlo). El
+  error lleva `err.cuentaCaida = { proveedor, motivo }`. **Una falla suelta**
+  (respuesta cortada, tiempo, 429, 5xx, red) **no es cuenta caída**: esa
+  publicación queda "sin clasificar", como siempre.
+- **La corrida deja de llamar al modelo** con el primer aviso, en todas sus
+  redes, y **sigue trayendo de Apify**: lo que falta clasificar queda en la
+  tabla `posteos_pendientes`, fuera del Monitoreo, con lo necesario para
+  clasificarlo después sin volver a pagarlo (el texto, las métricas, la
+  portada —se baja la copia, porque el link vence— y los términos que lo
+  trajeron), y anotado como visto en `search_seen` (`pendiente`). El filtro
+  previo y el backfill también frenan.
+- **La corrida siguiente clasifica primero lo pendiente**, con la regla del
+  ciclo (lo relevante entra al Monitoreo, lo demás se descarta), hasta
+  `PENDIENTES_MAX_POR_CORRIDA` (1000) por red; el resto, en la siguiente.
+  Las 2.879 del 14/12 se pondrían al día en tres corridas.
+- **La corrida queda incompleta** y lo dice con el proveedor y el motivo
+  reales: "El modelo no respondió (límite de gasto de OpenRouter): 2.879
+  publicaciones quedaron pendientes de clasificar", en la barra superior, el
+  inicio y el Pipeline (mismo lugar y color que las búsquedas caídas). Una
+  corrida con publicaciones sin clasificar por fallas sueltas tampoco cuenta
+  más como "ok": "N publicaciones quedaron sin clasificar (falló el
+  clasificador)". El log cierra con `[costo] AVISO: el modelo no respondió
+  (…)` y qué hacer (cargar saldo, subir el límite, revisar la clave).
+- **Un mail a los operadores** (`src/alertaModelo.js`, con el mailer del
+  login): con la primera corrida cortada, a los correos con rol `operador`,
+  con el motivo, cuántas quedaron pendientes y qué hacer. Uno solo por
+  incidente: se cierra con la primera corrida que vuelve a sacarle una
+  respuesta al modelo. Si el envío falla, se loguea, la corrida sigue igual y
+  se vuelve a probar en la próxima corrida cortada.
+- Tests: `cuentaCaida`, `pendientesCiclo`, `corridaModelo` y
+  `alertaModelo` (todos `test/<nombre>.test.js`).
+
+### La PC suspendida: recuperación al despertar (diciembre 2026)
+
+Del 1 al 14/12/2026 no corrieron 25 horarios del cron porque la notebook se
+suspendió con la app abierta (la batería: `keepAwake.js` no alcanza con la
+tapa cerrada o la batería baja). node-cron no recupera lo que no corrió: solo
+avisa "missed execution".
+
+- **Un vigía** (`src/despertar.js`) mira el reloj cada 30 s: un salto de más
+  de 2 minutos es la PC suspendida. Al despertar, la suspensión queda en la
+  tabla `suspensiones` con los horarios del cron que no corrieron, y el log
+  lo dice ("[despertar] la PC estuvo suspendida de 16/12 03:10 a 16/12 09:40
+  (6 h 30 min): no corrió 1 corrida programada (16/12 08:00)").
+- **Una corrida de recuperación**, una sola, solo si se perdió al menos un
+  horario desde la última corrida y nunca con otra en curso, 90 s después de
+  despertar (que vuelva la red). Si en ese rato corrió otra, no hace falta.
+  Es honda solo si pasaron más de 24 h desde la última honda. Al arrancar el
+  servidor no se recupera nada: solo al despertar.
+- **El inicio** dice "PC suspendida" en vez de "no corrió" en la línea de
+  24 h, en un horario que cayó dentro de una suspensión.
+- **Batería** (`src/energia.js`): al arrancar, si la notebook está a
+  batería, el log lo avisa. No cambia ninguna configuración de energía.
+- Test: `test/despertar.test.js`.
 
 ## ⚠️ Nota sobre los nombres de campos de Apify
 

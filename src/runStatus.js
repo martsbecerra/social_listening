@@ -23,7 +23,22 @@
 //   recuperada  quedó esperando y un ciclo posterior levantó su resultado
 //   perdida     quedó esperando y su corrida ya no está en Apify
 //   sin_fuente  quedó esperando y el término ya no está configurado
+//
+// Dos filas más que no son fuentes (diciembre 2026, openspec/changes/
+// cuenta-caida), las dos dejan la corrida incompleta:
+//   tipo 'modelo'         la cuenta del modelo no atendió (sin saldo, límite
+//                         de gasto o clave rechazada): `fuente` es el
+//                         proveedor, `motivo` CUENTA_CAIDA_SALDO | _LIMITE |
+//                         _CLAVE, `items` las publicaciones que quedaron
+//                         pendientes de clasificar y `nuevos` las que dejó
+//                         esta corrida.
+//   tipo 'clasificacion'  el clasificador falló con algunas (una falla
+//                         suelta): `items` las que se guardaron "sin
+//                         clasificar".
 // ==========================================================================
+
+// Sin dependencias: ./llm/errors.js tampoco tiene.
+const { cuentaCaidaDeCodigo, textoCuentaCaida } = require('./llm/errors');
 
 // Estados de una fuente que dejan la corrida incompleta. `recuperada` también
 // (decisión del dueño, 16/11/2026): la corrida no trajo eso cuando corrió.
@@ -74,6 +89,9 @@ function motivoTexto(motivo) {
   if (m === 'NOT_CONFIGURED') return 'falta configuración del servidor';
   if (m === 'SIN_BUSQUEDA') return 'el actor configurado no busca por palabra clave';
   if (m === 'SIN_FUENTES') return 'no hay nada configurado para buscar';
+  if (m === 'SIN_CLASIFICAR') return 'falló el clasificador';
+  const caida = cuentaCaidaDeCodigo(m, null);
+  if (caida) return `el modelo no respondió (${textoCuentaCaida(caida)})`;
   return 'falló';
 }
 
@@ -160,7 +178,61 @@ function contar(fuentes) {
     detalleFallo: filas.find((f) => f.tipo === 'detalle' && f.estado === 'fallo') || null,
     sinBuscar: plataforma ? plataforma.motivo || 'SIN_FUENTES' : null,
     sustantivo: sustantivo(reales),
+    // La cuenta del modelo no atendió: lo que quedó pendiente de clasificar.
+    modelo: filas.find((f) => f.tipo === 'modelo' && f.estado === 'fallo') || null,
+    // Las que el clasificador guardó "sin clasificar" (fallas sueltas).
+    sinClasificar: filas.filter((f) => f.tipo === 'clasificacion').reduce((n, f) => n + (Number(f.items) || 0), 0),
   };
+}
+
+/** 2879 → "2.879" (sin Intl: el mismo texto en el servidor y en los tests). */
+function miles(n) {
+  return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+/**
+ * Lo que no se clasificó en una corrida, en textos para una persona: la
+ * cuenta del modelo caída ("El modelo no respondió (límite de gasto de
+ * OpenRouter): 2.879 publicaciones quedaron pendientes de clasificar") o
+ * las fallas sueltas del clasificador. null si no hubo nada.
+ */
+function textosClasificacion(c) {
+  if (c.modelo) {
+    const caida = cuentaCaidaDeCodigo(c.modelo.motivo, c.modelo.fuente) || { proveedor: c.modelo.fuente, motivo: null };
+    const porque = textoCuentaCaida(caida);
+    const n = Number(c.modelo.items) || 0;
+    const quedaron = n === 1 ? '1 publicación quedó pendiente de clasificar' : `${miles(n)} publicaciones quedaron pendientes de clasificar`;
+    const titulo = `El modelo no respondió (${porque}): ${quedaron}`;
+    const nota = 'se clasifican primero en la próxima corrida';
+    const conSinClasificar =
+      c.sinClasificar > 0 ? ` Antes de eso, ${plural(c.sinClasificar, '1 quedó', `${miles(c.sinClasificar)} quedaron`)} sin clasificar.` : '';
+    return {
+      titulo,
+      corto: 'El modelo no respondió',
+      chip: `el modelo no respondió (${porque})`,
+      frase: `el modelo no respondió (${porque}): ${quedaron}`,
+      nota,
+      tooltip: `${titulo}.\nNo se ven en el Monitoreo: ${nota}.${conSinClasificar}`,
+      pipeline: `${titulo}. No se ven en el Monitoreo y ${nota}.${conSinClasificar}`,
+      linea: `Clasificación · el modelo no respondió (${porque}): ${quedaron}`,
+    };
+  }
+  if (c.sinClasificar > 0) {
+    const n = c.sinClasificar;
+    const quedaron = n === 1 ? '1 publicación quedó sin clasificar' : `${miles(n)} publicaciones quedaron sin clasificar`;
+    const titulo = `${quedaron} (falló el clasificador)`;
+    return {
+      titulo,
+      corto: plural(n, '1 quedó sin clasificar', `${miles(n)} quedaron sin clasificar`),
+      chip: plural(n, '1 quedó sin clasificar', `${miles(n)} quedaron sin clasificar`),
+      frase: titulo,
+      nota: 'se ven en el Monitoreo sin título ni tono',
+      tooltip: `${titulo}.\nSe ven en el Monitoreo sin título ni tono.`,
+      pipeline: `${titulo}: se ven en el Monitoreo sin título ni tono.`,
+      linea: `Clasificación · ${titulo}`,
+    };
+  }
+  return null;
 }
 
 /**
@@ -180,6 +252,10 @@ function estadoCorrida(run, fuentes = [], { runIdEnCurso = null } = {}) {
     c.detalleFallo != null ||
     c.topeLleno.length > 0 ||
     c.huecos.length > 0 ||
+    // Una corrida con publicaciones sin clasificar, o pendientes porque el
+    // modelo no respondió, nunca es "ok".
+    c.modelo != null ||
+    c.sinClasificar > 0 ||
     (Array.isArray(fuentes) ? fuentes : []).some((f) => TIPOS_FUENTE.has(f.tipo) && ESTADOS_INCOMPLETA.has(f.estado));
   return incompleta ? 'incompleta' : 'ok';
 }
@@ -217,6 +293,10 @@ function resumenFallidas(fuentes, { estado = null } = {}) {
     topeLleno: c.topeLleno.length,
     respondieron: c.respondieron,
     total: c.total,
+    // Lo que no se clasificó (src/monitor.js): pendientes con la cuenta del
+    // modelo caída y "sin clasificar" por fallas sueltas.
+    pendientes: c.modelo ? Number(c.modelo.items) || 0 : 0,
+    sinClasificar: c.sinClasificar,
     // "de las 2 búsquedas que respondieron": para aclarar de qué son los
     // números de una corrida a la que le faltaron fuentes. '' si no aplica.
     deLasQueRespondieron:
@@ -245,6 +325,12 @@ function resumenFallidas(fuentes, { estado = null } = {}) {
   for (const f of c.topeCubierto) lineas.push(`${nombreFuente(f)} · ${alTope(f)} · lo que faltaba se levantó después`);
   for (const f of c.huecos) lineas.push(`${nombreFuente(f)} · estuvo demasiado tiempo sin responder: lo anterior a la ventana máxima no se pidió`);
   if (c.detalleFallo) lineas.push('No se pudo pedir el texto de los resultados nuevos');
+  // Lo que no se clasificó: va en la lista (primero) solo cuando no es el
+  // título, en una corrida cortada por la cuota o que no buscó nada; si es
+  // el título, la línea lo repetía al lado (el tooltip de la línea de 24 h
+  // del inicio) y la lista queda con lo de las búsquedas.
+  const clas = textosClasificacion(c);
+  const lineasConModelo = clas ? [clas.linea, ...lineas] : lineas;
   // El título de esa lista (el tooltip del párrafo del Pipeline): "que
   // fallaron" solo si todas las líneas son de caídas. Una que sigue en
   // Apify, una cortada o un tope lleno no fallaron.
@@ -392,6 +478,15 @@ function resumenFallidas(fuentes, { estado = null } = {}) {
     };
   }
 
+  // La cuenta del modelo caída (o lo que quedó sin clasificar) es el título;
+  // lo de las búsquedas, si hubo, sigue en el tooltip, el Pipeline y las líneas.
+  if (clas && c.sinBuscar == null) {
+    const { linea, ...textos } = clas;
+    r = r
+      ? { ...textos, tooltip: `${textos.tooltip}\n${r.tooltip}`, pipeline: `${textos.pipeline} ${r.pipeline}`, nombres: r.nombres }
+      : { ...textos, nombres: '' };
+  }
+
   // Cortada por la cuota de Apify: se dice siempre, con o sin lo demás.
   if (estado === 'cortada') {
     const cuota = 'Se cortó por la cuota de Apify';
@@ -406,10 +501,10 @@ function resumenFallidas(fuentes, { estado = null } = {}) {
       tooltip: r ? `${r.tooltip}\n${cuota}.` : `${cuota}.`,
       pipeline: hayCaidas ? `${cuota}: ${r.frase}.` : `${cuota}.`,
       nombres: r ? r.nombres : '',
-      lineas,
+      lineas: lineasConModelo,
     };
   }
-  return r ? { ...base, ...r, lineas } : null;
+  return r ? { ...base, ...r, lineas: clas && c.sinBuscar == null ? lineas : lineasConModelo } : null;
 }
 
 /**
@@ -436,6 +531,11 @@ function resumenParaLog(fuentes) {
   if (c.topeCubierto.length > 0) partes.push(`tope lleno, cubierto después: ${c.topeCubierto.map(nombreFuente).join(', ')}`);
   if (c.huecos.length > 0) partes.push(`hueco por el techo de la ventana: ${c.huecos.map(nombreFuente).join(', ')}`);
   if (c.detalleFallo) partes.push(`falló el detalle (${c.detalleFallo.motivo || 'ERROR'})`);
+  if (c.modelo) {
+    const caida = cuentaCaidaDeCodigo(c.modelo.motivo, c.modelo.fuente);
+    partes.unshift(`el modelo no respondió (${caida ? textoCuentaCaida(caida) : c.modelo.motivo}, ${c.modelo.motivo}): ${Number(c.modelo.items) || 0} pendientes de clasificar`);
+  }
+  if (c.sinClasificar > 0) partes.push(`${c.sinClasificar} sin clasificar (falló el clasificador)`);
   return partes.join('; ');
 }
 

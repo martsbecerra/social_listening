@@ -291,6 +291,7 @@ function homeRunName(run) {
 function homeRunTip(run) {
   const parts = [`${homeWhenText(run.startedAt)} · ${homeRunName(run)}`];
   if (run.trigger === 'manual') parts[0] = `A mano · ${parts[0]}`;
+  if (run.trigger === 'recuperacion') parts[0] = `Al despertar la PC · ${parts[0]}`;
   if (run.estado === 'cortada') parts.push('Se cortó por la cuota de Apify.');
   if (run.estado === 'interrumpida') parts.push('Arrancó y no terminó: el proceso se cortó en el medio.');
   // Qué faltó (run.fallidas, ya escrito por el backend): el título y una
@@ -298,7 +299,10 @@ function homeRunTip(run) {
   const fallidas = run.fallidas;
   if (fallidas && run.estado === 'incompleta') {
     const lineas = Array.isArray(fallidas.lineas) ? fallidas.lineas : [];
-    parts.push(lineas.length ? `${fallidas.titulo}:` : `${fallidas.titulo}.`);
+    // Con el modelo de título (pendientes o sin clasificar), las líneas son
+    // lo de las búsquedas: no lo explican, van aparte.
+    const delModelo = fallidas.pendientes > 0 || fallidas.sinClasificar > 0;
+    parts.push(lineas.length && !delModelo ? `${fallidas.titulo}:` : `${fallidas.titulo}.`);
     parts.push(...lineas.slice(0, HOME_TIP_LINES));
     if (lineas.length > HOME_TIP_LINES) parts.push(`… y ${lineas.length - HOME_TIP_LINES} más`);
   }
@@ -312,6 +316,12 @@ function homeRunTip(run) {
     );
   }
   return parts.join('\n');
+}
+
+// Las suspensiones de la PC de hoy ([desde, hasta] en ms), de /api/inicio.
+function homeSuspensiones() {
+  const lista = homeInicio && Array.isArray(homeInicio.suspensionesHoy) ? homeInicio.suspensionesHoy : [];
+  return lista.map((s) => [Date.parse(s.desde), Date.parse(s.hasta)]).filter(([d, h]) => Number.isFinite(d) && Number.isFinite(h));
 }
 
 function homeRenderTrack() {
@@ -351,9 +361,12 @@ function homeRenderTrack() {
       state = run.estado === 'incompleta' && run.fallidas && run.fallidas.frase ? `${name}, ${run.fallidas.frase}` : name;
     } else if (hour < nowHours - 0.25) {
       el.classList.add('miss');
-      small.textContent = 'no corrió';
-      el.dataset.tip = `${hour}:00 · no hubo corrida`;
-      state = 'no corrió';
+      // La PC estaba suspendida a esa hora (las anota el servidor al despertar).
+      const slotMs = homeArDayStart(now) + hour * HOME_HOUR_MS;
+      const suspendida = homeSuspensiones().some(([desde, hasta]) => desde <= slotMs && slotMs <= hasta);
+      small.textContent = suspendida ? 'PC suspendida' : 'no corrió';
+      el.dataset.tip = suspendida ? `${hour}:00 · no corrió: la PC estaba suspendida` : `${hour}:00 · no hubo corrida`;
+      state = suspendida ? 'no corrió, la PC estaba suspendida' : 'no corrió';
     } else if (nextHours !== null && Math.abs(hour - nextHours) < 0.01) {
       el.classList.add('next');
       small.textContent = 'siguiente';
@@ -440,10 +453,14 @@ function homeRenderLastRun() {
     dot.setAttribute('aria-hidden', 'true');
     warn.append(dot, fallidas && fallidas.chip ? fallidas.chip : run.estado);
     const lineas = fallidas && Array.isArray(fallidas.lineas) ? fallidas.lineas : [];
-    if (lineas.length) {
-      warn.dataset.tip = lineas.join('\n');
+    // Con el modelo de título, el tooltip entero (cuántas quedaron y qué pasa
+    // con ellas, más lo de las búsquedas); si no, una línea por fuente.
+    const delModelo = Boolean(fallidas && (fallidas.pendientes > 0 || fallidas.sinClasificar > 0));
+    const tip = delModelo ? fallidas.tooltip : lineas.join('\n');
+    if (tip) {
+      warn.dataset.tip = tip;
       warn.tabIndex = 0;
-      warn.appendChild(homeNode('span', 'sr', `: ${lineas.join('. ')}.`));
+      warn.appendChild(homeNode('span', 'sr', delModelo ? `: ${tip.replace(/\n/g, ' ')}` : `: ${lineas.join('. ')}.`));
     }
     list.push(warn);
   }

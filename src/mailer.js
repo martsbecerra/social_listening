@@ -1,9 +1,9 @@
 // ==========================================================================
 // mailer.js
 // --------------------------------------------------------------------------
-// Envío del email con el magic link de login. Usa Nodemailer con SMTP (por
-// defecto, Gmail). Es el único uso de email de la app: las notificaciones
-// del monitoreo por mail se eliminaron.
+// Envío de mails con Nodemailer y SMTP (por defecto, Gmail): el magic link
+// de login y, desde diciembre 2026, la alerta a los operadores cuando la
+// cuenta del modelo no responde (src/alertaModelo.js, uno por incidente).
 //
 // Con Gmail hace falta una "contraseña de aplicación" (no la contraseña
 // normal): https://myaccount.google.com/apppasswords
@@ -66,4 +66,21 @@ async function sendMagicLinkEmail({ email, rawToken }) {
   });
 }
 
-module.exports = { sendMagicLinkEmail };
+/**
+ * Un aviso de la app a una lista de correos (src/alertaModelo.js). Texto
+ * plano, sin links con secretos. Tira si no hay SMTP o falla el envío: quien
+ * llama lo atrapa.
+ * @param {{ to: string[], subject: string, text: string }} mail
+ */
+async function sendAlerta({ to, subject, text }) {
+  const para = (Array.isArray(to) ? to : [to]).filter(Boolean);
+  if (para.length === 0) throw new Error('sendAlerta: sin destinatarios');
+  await getTransporter().sendMail({
+    from: process.env.SMTP_FROM || process.env.SMTP_USER,
+    to: para.join(', '),
+    subject,
+    text,
+  });
+}
+
+module.exports = { sendMagicLinkEmail, sendAlerta };
