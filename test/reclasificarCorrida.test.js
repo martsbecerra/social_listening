@@ -31,6 +31,8 @@ process.env.MONITORING_MEDIA_DIR = MEDIA;
 process.env.POST_IMAGES = '0';
 delete process.env.CLASIFICAR_CON_FOTO;
 delete process.env.CLASIFICADOR_FOTO_MAX;
+// El filtro previo se prueba aparte (test/reclasificarConFiltro.test.js).
+delete process.env.FILTRO_BARATO;
 fs.writeFileSync(
   CONFIG_PATH,
   JSON.stringify({ instagram: { accounts: [], keywords: ['jefe de gobierno porteño'], searches: ['gobierno porteño'] }, x: { accounts: [], keywords: [] } }, null, 2) + '\n'
@@ -123,7 +125,8 @@ describe('reclasificar-corrida', { concurrency: false }, () => {
     assert.match(texto, /gobierno porteño: 5/);
     assert.match(texto, /De cuentas excluidas \(salen sin pasar por el modelo\): 1/);
     assert.match(texto, /Con el tono puesto a mano \(no se borran\): 2/);
-    assert.match(texto, /Al modelo: 4 · costo estimado US\$ 0,05/);
+    assert.match(texto, /Filtro previo: apagado \(FILTRO_BARATO no está en 1\)/);
+    assert.match(texto, /Al modelo: 4 · costo estimado US\$ 0,01 \(tope/);
     assert.match(texto, /--corrida 61 --si/);
     assert.equal(llamadas.length, 0);
     assert.equal(raw.prepare('SELECT COUNT(*) n FROM detected_posts').get().n, antes);
@@ -214,6 +217,6 @@ describe('reclasificar-corrida', { concurrency: false }, () => {
     assert.match(texto, /Frenó: tope de US\$ 0,05/);
     assert.equal(llamadas.length, 2);
     assert.match(texto, /sin procesar: 3/, 'entran la del tono a mano y TOPE1; quedan TOPE2 a TOPE4');
-    assert.match(texto, /Al modelo: 5 · costo estimado US\$ 0,06 \(tope US\$ 0,05\)/);
+    assert.match(texto, /Al modelo: 5 · costo estimado US\$ 0,02 \(tope US\$ 0,05\)/);
   });
 });
