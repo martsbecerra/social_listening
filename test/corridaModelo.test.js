@@ -50,8 +50,8 @@ describe('los textos', () => {
       assert.equal(r.titulo, titulo);
       assert.equal(r.pendientes, n);
       assert.match(r.tooltip, /No se ven en el Monitoreo: se clasifican primero en la próxima corrida\./);
-      assert.equal(r.lineas[0], `Clasificación · ${titulo.replace('El modelo', 'el modelo')}`);
-      assert.equal(r.tituloLineas, 'Qué faltó en esa corrida');
+      // El título ya lo dice: la línea no se repite al lado.
+      assert.deepEqual(r.lineas, []);
     }
   });
 
@@ -60,8 +60,8 @@ describe('los textos', () => {
     assert.match(r.titulo, /^El modelo no respondió/);
     assert.match(r.tooltip, /Falló 1 de 2 búsquedas: «gcba»/);
     assert.match(r.pipeline, /^El modelo no respondió .*\. Falló 1 de 2 búsquedas/);
-    assert.equal(r.lineas.length, 2);
-    assert.match(r.lineas[1], /«gcba» · Apify respondió con un error \(502\)/);
+    assert.deepEqual(r.lineas, ['«gcba» · Apify respondió con un error (502)']);
+    assert.equal(r.tituloLineas, 'Búsquedas que fallaron');
     assert.equal(r.fallidas, 1);
   });
 
@@ -82,6 +82,8 @@ describe('los textos', () => {
     const r = rs.resumenFallidas([modelo('OpenRouter', 'CUENTA_CAIDA_LIMITE', 5)], { estado: 'cortada' });
     assert.equal(r.titulo, 'Se cortó por la cuota de Apify');
     assert.match(r.tooltip, /límite de gasto de OpenRouter/);
+    // Acá el modelo no es el título: va en la lista.
+    assert.equal(r.lineas[0], 'Clasificación · el modelo no respondió (límite de gasto de OpenRouter): 5 publicaciones quedaron pendientes de clasificar');
   });
 
   test('el log lleva el código', () => {

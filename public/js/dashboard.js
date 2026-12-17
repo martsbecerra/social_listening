@@ -299,7 +299,10 @@ function homeRunTip(run) {
   const fallidas = run.fallidas;
   if (fallidas && run.estado === 'incompleta') {
     const lineas = Array.isArray(fallidas.lineas) ? fallidas.lineas : [];
-    parts.push(lineas.length ? `${fallidas.titulo}:` : `${fallidas.titulo}.`);
+    // Con el modelo de título (pendientes o sin clasificar), las líneas son
+    // lo de las búsquedas: no lo explican, van aparte.
+    const delModelo = fallidas.pendientes > 0 || fallidas.sinClasificar > 0;
+    parts.push(lineas.length && !delModelo ? `${fallidas.titulo}:` : `${fallidas.titulo}.`);
     parts.push(...lineas.slice(0, HOME_TIP_LINES));
     if (lineas.length > HOME_TIP_LINES) parts.push(`… y ${lineas.length - HOME_TIP_LINES} más`);
   }
@@ -450,10 +453,14 @@ function homeRenderLastRun() {
     dot.setAttribute('aria-hidden', 'true');
     warn.append(dot, fallidas && fallidas.chip ? fallidas.chip : run.estado);
     const lineas = fallidas && Array.isArray(fallidas.lineas) ? fallidas.lineas : [];
-    if (lineas.length) {
-      warn.dataset.tip = lineas.join('\n');
+    // Con el modelo de título, el tooltip entero (cuántas quedaron y qué pasa
+    // con ellas, más lo de las búsquedas); si no, una línea por fuente.
+    const delModelo = Boolean(fallidas && (fallidas.pendientes > 0 || fallidas.sinClasificar > 0));
+    const tip = delModelo ? fallidas.tooltip : lineas.join('\n');
+    if (tip) {
+      warn.dataset.tip = tip;
       warn.tabIndex = 0;
-      warn.appendChild(homeNode('span', 'sr', `: ${lineas.join('. ')}.`));
+      warn.appendChild(homeNode('span', 'sr', delModelo ? `: ${tip.replace(/\n/g, ' ')}` : `: ${lineas.join('. ')}.`));
     }
     list.push(warn);
   }

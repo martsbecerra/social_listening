@@ -569,7 +569,9 @@ Anthropic y los 25 horarios perdidos del 1 al 14/12/2026). Tests:
   `estadoCorrida` da `incompleta`; `resumenFallidas` las pone PRIMERO
   (`textosClasificacion`: "El modelo no respondió (límite de gasto de
   OpenRouter): 2.879 publicaciones quedaron pendientes de clasificar"; lo de
-  las búsquedas sigue en el tooltip, el Pipeline y las líneas) y suma
+  las búsquedas sigue en el tooltip, el Pipeline y las líneas; la línea
+  "Clasificación · …" va en `lineas` solo si no es el título, en una cortada por
+  la cuota: si no, la repetía al lado) y suma
   `pendientes` y `sinClasificar`. `porPlataforma.<red>.modelo`,
   `.sinClasificar` y `.pendientesClasificadas`. `db.sumSearchSeenByRun` no
   cuenta las pendientes como clasificaciones.

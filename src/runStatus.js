@@ -325,9 +325,12 @@ function resumenFallidas(fuentes, { estado = null } = {}) {
   for (const f of c.topeCubierto) lineas.push(`${nombreFuente(f)} · ${alTope(f)} · lo que faltaba se levantó después`);
   for (const f of c.huecos) lineas.push(`${nombreFuente(f)} · estuvo demasiado tiempo sin responder: lo anterior a la ventana máxima no se pidió`);
   if (c.detalleFallo) lineas.push('No se pudo pedir el texto de los resultados nuevos');
-  // Lo que no se clasificó va primero: es lo que más cambia lo que se ve.
+  // Lo que no se clasificó: va en la lista (primero) solo cuando no es el
+  // título, en una corrida cortada por la cuota o que no buscó nada; si es
+  // el título, la línea lo repetía al lado (el tooltip de la línea de 24 h
+  // del inicio) y la lista queda con lo de las búsquedas.
   const clas = textosClasificacion(c);
-  if (clas) lineas.unshift(clas.linea);
+  const lineasConModelo = clas ? [clas.linea, ...lineas] : lineas;
   // El título de esa lista (el tooltip del párrafo del Pipeline): "que
   // fallaron" solo si todas las líneas son de caídas. Una que sigue en
   // Apify, una cortada o un tope lleno no fallaron.
@@ -498,10 +501,10 @@ function resumenFallidas(fuentes, { estado = null } = {}) {
       tooltip: r ? `${r.tooltip}\n${cuota}.` : `${cuota}.`,
       pipeline: hayCaidas ? `${cuota}: ${r.frase}.` : `${cuota}.`,
       nombres: r ? r.nombres : '',
-      lineas,
+      lineas: lineasConModelo,
     };
   }
-  return r ? { ...base, ...r, lineas } : null;
+  return r ? { ...base, ...r, lineas: clas && c.sinBuscar == null ? lineas : lineasConModelo } : null;
 }
 
 /**
