@@ -2514,7 +2514,7 @@ videos. SDD en `openspec/changes/monitoreo-fotos/`.
   lista no baja: no hay default), sin redirecciones, `image/*`, solo JPEG,
   PNG o WebP reconocidos por sus primeros bytes ANTES de pasárselos a
   `sharp` (que también abre SVG, GIF, TIFF, AVIF), hasta
-  `MAX_INPUT_PIXELS` (12 MP), 15 MB, 15 s, `imageLimiter` propio (3 a la
+  `MAX_INPUT_PIXELS` (4096 × 4096, 16,8 MP), 15 MB, 15 s, `imageLimiter` propio (3 a la
   vez; nunca el `apifyLimiter`). Las copias van a un temporal y se renombran
   con las dos listas: un fallo no pisa lo guardado. En los logs va el host,
   nunca el link firmado.
