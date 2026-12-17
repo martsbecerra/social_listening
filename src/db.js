@@ -707,7 +707,8 @@ const listRefreshStateByPrefixStmt = db.prepare('SELECT key, value FROM refresh_
 // uno nuevo cuesta una consulta de detalle; esta tabla evita pagarla dos
 // veces por un posteo que terminó descartado (los guardados ya están en
 // detected_posts). outcome: guardado | descartado | sin_caption |
-// sin_detalle. Se purga a los 100 días (SEARCH_SEEN_TTL_DAYS en monitor.js):
+// sin_detalle | excluido | pendiente (la cuenta del modelo estaba caída: el
+// posteo espera en posteos_pendientes y se decide en otra corrida). Se purga a los 100 días (SEARCH_SEEN_TTL_DAYS en monitor.js):
 // la búsqueda trae contenido de la ventana del ciclo, un id viejo no vuelve,
 // y Estadísticas cuenta los descartados de períodos de hasta 90 días.
 db.exec(`
@@ -763,7 +764,8 @@ const purgeSearchSeenStmt = db.prepare('DELETE FROM search_seen WHERE first_seen
 // ciclo). Lo que descartó el primer filtro no llegó al clasificador: no cuenta
 // en n; su costo (el del filtro) sí está en usd.
 const sumSearchSeenByRunStmt = db.prepare(
-  "SELECT COUNT(CASE WHEN filtro IS NULL OR filtro <> 'descarto' THEN 1 END) AS n, SUM(llm_usd) AS usd FROM search_seen WHERE run_id = ?"
+  // Una pendiente (la cuenta del modelo caída) no se clasificó: no cuenta.
+  "SELECT COUNT(CASE WHEN (filtro IS NULL OR filtro <> 'descarto') AND outcome <> 'pendiente' THEN 1 END) AS n, SUM(llm_usd) AS usd FROM search_seen WHERE run_id = ?"
 );
 // Lo que hizo el primer filtro en una corrida, por marca.
 const countFiltroByRunStmt = db.prepare('SELECT filtro, COUNT(*) AS n FROM search_seen WHERE run_id = ? AND filtro IS NOT NULL GROUP BY filtro');
@@ -799,6 +801,62 @@ const deleteCuentaExcluidaStmt = db.prepare('DELETE FROM cuentas_excluidas WHERE
 const ignorePostsDeCuentaStmt = db.prepare(
   'UPDATE detected_posts SET ignored = 1, ignored_at = ? WHERE plataforma = ? AND lower(account) = ? AND ignored = 0'
 );
+
+// Publicaciones pendientes de clasificar (diciembre 2026,
+// openspec/changes/cuenta-caida). Con la cuenta del modelo caída (sin saldo,
+// límite de gasto o clave rechazada, src/llm/errors.js) la corrida sigue
+// trayendo de Apify pero deja de llamar al modelo: lo nuevo queda acá, FUERA
+// de detected_posts (no se ve en el Monitoreo), con todo lo necesario para
+// clasificarlo después sin volver a pagarlo. `datos` es el posteo tal como lo
+// dejó el ciclo (texto, métricas, portada, búsqueda de origen, cuenta,
+// fecha), en JSON; `terminos`, los términos que lo trajeron. La corrida
+// siguiente lo clasifica primero (monitor.clasificarPendientes) y la fila se
+// borra al decidir. `foto`: la copia de la portada que se bajó mientras
+// esperaba (el link firmado vence): ok | vencido | error | pendiente | NULL
+// (todavía no se intentó). Los resultados de búsqueda quedan además en
+// search_seen con outcome 'pendiente' (anotados como vistos: el detalle no se
+// vuelve a pagar).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS posteos_pendientes (
+    plataforma TEXT NOT NULL,
+    id TEXT NOT NULL,
+    url TEXT,
+    account TEXT,
+    posted_at TEXT,
+    image_url TEXT,
+    datos TEXT NOT NULL,
+    terminos TEXT,
+    run_id INTEGER,
+    motivo TEXT NOT NULL,
+    proveedor TEXT,
+    foto TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (plataforma, id)
+  )
+`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_pendientes_creado ON posteos_pendientes(plataforma, created_at)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_pendientes_url ON posteos_pendientes(url)');
+const insertPendienteStmt = db.prepare(`
+  INSERT INTO posteos_pendientes (plataforma, id, url, account, posted_at, image_url, datos, terminos, run_id, motivo, proveedor, foto, created_at)
+  VALUES (@plataforma, @id, @url, @account, @postedAt, @imageUrl, @datos, @terminos, @runId, @motivo, @proveedor, NULL, @createdAt)
+  ON CONFLICT(plataforma, id) DO UPDATE SET
+    terminos = COALESCE(excluded.terminos, terminos),
+    image_url = COALESCE(image_url, excluded.image_url)
+`);
+const listPendientesStmt = db.prepare(
+  'SELECT * FROM posteos_pendientes WHERE plataforma = ? ORDER BY created_at, rowid LIMIT ?'
+);
+const countPendientesStmt = db.prepare('SELECT COUNT(*) AS n FROM posteos_pendientes WHERE plataforma = ?');
+const isPendienteStmt = db.prepare('SELECT 1 FROM posteos_pendientes WHERE plataforma = ? AND (id = ? OR (url IS NOT NULL AND url = ?)) LIMIT 1');
+const deletePendienteStmt = db.prepare('DELETE FROM posteos_pendientes WHERE plataforma = ? AND id = ?');
+// Las que todavía no tienen su copia: las de poco texto primero (las que el
+// modelo va a mirar con la foto), y entre ellas las más nuevas.
+const listPendientesSinFotoStmt = db.prepare(`
+  SELECT id, image_url AS imageUrl, datos FROM posteos_pendientes
+  WHERE plataforma = ? AND image_url IS NOT NULL AND (foto IS NULL OR foto = 'pendiente')
+  ORDER BY created_at DESC, rowid DESC LIMIT ?
+`);
+const setFotoPendienteStmt = db.prepare('UPDATE posteos_pendientes SET foto = ? WHERE plataforma = ? AND id = ?');
 
 // Gasto en Apify (ver src/apifyCost.js): una fila por llamada a runActorSync
 // (src/apify.js) y una por ciclo de monitoreo (src/scheduler.js). Apify
@@ -3204,6 +3262,102 @@ function deleteRefreshState(key) {
   return deleteRefreshStateStmt.run(String(key)).changes;
 }
 
+/**
+ * Deja una publicación pendiente de clasificar (ver la tabla
+ * posteos_pendientes). Si ya estaba, solo le suma los términos.
+ * @param {{ plataforma: string, post: object, terminos?: string[]|null, runId?: number|null, motivo: string, proveedor?: string|null, createdAt?: string }} p
+ * @returns {boolean} true si la anotó
+ */
+function guardarPendiente({ plataforma, post, terminos = null, runId = null, motivo, proveedor = null, createdAt = new Date().toISOString() }) {
+  requirePlataforma(plataforma, 'guardarPendiente');
+  if (!post || post.id == null) throw new Error('guardarPendiente: falta el posteo');
+  const result = insertPendienteStmt.run({
+    plataforma,
+    id: String(post.id),
+    url: post.url || null,
+    account: post.account || null,
+    postedAt: post.postedAt || null,
+    imageUrl: post.imageUrl || null,
+    datos: JSON.stringify(post),
+    terminos: Array.isArray(terminos) && terminos.length > 0 ? JSON.stringify(terminos) : null,
+    runId: runId == null ? null : Number(runId),
+    motivo: String(motivo || 'CUENTA_CAIDA'),
+    proveedor: proveedor || null,
+    createdAt,
+  });
+  return result.changes > 0;
+}
+
+function pendienteFromRow(row) {
+  let post = null;
+  try {
+    post = JSON.parse(row.datos);
+  } catch {
+    post = null;
+  }
+  return {
+    plataforma: row.plataforma,
+    id: row.id,
+    url: row.url,
+    post,
+    terminos: parseSearchTerms(row.terminos),
+    runId: row.run_id == null ? null : Number(row.run_id),
+    motivo: row.motivo,
+    proveedor: row.proveedor,
+    foto: row.foto,
+    createdAt: row.created_at,
+  };
+}
+
+/** Las pendientes de una plataforma, de la más vieja a la más nueva (las primeras que se clasifican). */
+function listPendientes(plataforma, limit = 1000) {
+  requirePlataforma(plataforma, 'listPendientes');
+  return listPendientesStmt.all(plataforma, Math.max(0, Math.floor(Number(limit) || 0))).map(pendienteFromRow);
+}
+
+function contarPendientes(plataforma) {
+  requirePlataforma(plataforma, 'contarPendientes');
+  return Number(countPendientesStmt.get(plataforma).n) || 0;
+}
+
+/** ¿Ya está pendiente? (por id o por url, como findExistingPostId) */
+function isPendiente(postId, url, plataforma) {
+  requirePlataforma(plataforma, 'isPendiente');
+  return Boolean(isPendienteStmt.get(plataforma, String(postId), url || null));
+}
+
+/** Saca una pendiente (ya se decidió). @returns {boolean} */
+function borrarPendiente(plataforma, id) {
+  requirePlataforma(plataforma, 'borrarPendiente');
+  return deletePendienteStmt.run(plataforma, String(id)).changes > 0;
+}
+
+/** Las pendientes sin copia de la portada, con su link. */
+function listPendientesSinFoto(plataforma, limit = 500) {
+  requirePlataforma(plataforma, 'listPendientesSinFoto');
+  return listPendientesSinFotoStmt.all(plataforma, Math.max(0, Math.floor(Number(limit) || 0))).map((row) => {
+    let caption = '';
+    try {
+      caption = String((JSON.parse(row.datos) || {}).caption || '');
+    } catch {
+      caption = '';
+    }
+    return { id: row.id, imageUrl: row.imageUrl, caption };
+  });
+}
+
+/** Anota cómo salió la copia de la portada de una pendiente (ok | vencido | error | pendiente). */
+function marcarFotoPendiente(plataforma, id, estado) {
+  requirePlataforma(plataforma, 'marcarFotoPendiente');
+  return setFotoPendienteStmt.run(estado == null ? null : String(estado), plataforma, String(id)).changes > 0;
+}
+
+/** ¿Las copias de la foto de ese id son de alguien más? (una publicación guardada o un análisis) */
+function fotoEnUso(plataforma, id) {
+  requirePlataforma(plataforma, 'fotoEnUso');
+  return Boolean(isDetectedPostStmt.get(String(id), plataforma)) || countOtrosAnalisisDePostIdStmt.get(plataforma, String(id), -1).n > 0;
+}
+
 /** Las claves de refresh_state que empiezan con `prefix` (comparación exacta, sin comodines). */
 function listRefreshStateByPrefix(prefix) {
   return listRefreshStateByPrefixStmt.all({ prefix: String(prefix) }).map((row) => ({ key: row.key, value: row.value }));
@@ -4136,6 +4290,14 @@ require('./llmRegistro').setEscritor(insertLlmCall);
 
 module.exports = {
   ping,
+  guardarPendiente,
+  listPendientes,
+  contarPendientes,
+  isPendiente,
+  borrarPendiente,
+  listPendientesSinFoto,
+  marcarFotoPendiente,
+  fotoEnUso,
   normalizarCuentaExcluida,
   listCuentasExcluidas,
   mapCuentasExcluidas,
