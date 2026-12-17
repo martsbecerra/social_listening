@@ -498,8 +498,8 @@ Rama `filtro-barato`. Tests: `filtroBarato`, `filtroCiclo` y `filtroGastos`
   descarte con motivo y costo; interruptor; auditoría.
 - **Directo** (`vaDirecto`): poco texto (`textoCorto`), nombra a Jorge Macri,
   llega a `REACH_*_FLOOR`, o le falta una métrica. Solo `sourceType 'search'` y
-  solo en el ciclo (`monitor.decidirPosteo`): no tocan el filtro el backfill, la
-  reclasificación de una corrida ni X.
+  solo en el ciclo (`monitor.decidirPosteo`) y en la reclasificación de una
+  corrida, que usa la misma función: no tocan el filtro el backfill ni X.
 - **Falla = pasa** (`preguntar` nunca tira): API caída, tiempo, salida cortada,
   otra decisión, descarte sin motivo. `FALLAS_PARA_APAGAR` (5) seguidas lo
   apagan por lo que queda del ciclo de esa red.
@@ -915,22 +915,35 @@ Rama `clasificacion-foto-y-exclusiones`. Tests: `clasificarConFoto`,
   ("Excluir cuenta…" en el pop-up y un recuadro de cuentas excluidas en el
   panel) quedó escrita en el PR de la rama.
 - **Reclasificar una corrida** (`scripts/reclasificar-corrida.js --corrida N
-  [--si] [--tope 16] [--concurrencia 4] [--fotos N]`): para lo que una
-  corrida guardó "sin clasificar" porque el clasificador falló (la clave
-  vencida del 25/11/2026 dejó así las 1.183 de la #61; el backfill no sirve
+  [--si] [--tope 16] [--concurrencia 4] [--fotos N] [--sin-filtro]`): para lo
+  que una corrida guardó "sin clasificar" porque el clasificador falló (la
+  clave vencida del 25/11/2026 dejó así las 1.183 de la #61; el límite de
+  gasto de Anthropic, las 2.879 de la #75 del 14/12; el backfill no sirve
   para esto: no saca las no relevantes). Hace con cada una lo del ciclo
-  (`evaluateRelevance`): relevante, se completa; no relevante, sale de
+  (`monitor.decidirPosteo`, exportada para esto, con `faseClasificacion:
+  'reclasificacion'` y sin la línea de cada descarte): con `FILTRO_BARATO=1`
+  (salvo `--sin-filtro`), primero el filtro previo con sus reglas (directas,
+  descarte con la marca en `search_seen.filtro`, auditoría; fases
+  `filtro` y `auditoria` en `llm_calls`); relevante, se completa; no
+  relevante, sale de
   `detected_posts` (y sus fotos si nadie más las usa) y queda `descartado`
   en `search_seen` (`db.descartarPosteoGuardado`); de cuenta excluida, sale
   como `excluido` sin modelo; con el tono a mano (una sin clasificar con
-  `sentiment` lo eligió una persona), no se borra y se informa; si el modelo
-  falla, queda igual, y con 3 fallas seguidas frena. Sin `--si` solo informa
-  (solo lectura, sin cargar `src/db.js`). Con `--si` exige la app apagada
-  (su `/health` en `[::1]` o `127.0.0.1`, por la forma de la respuesta), que
-  la clave ande (lectura gratis de OpenRouter) y hace un backup nuevo y
-  verificado en `data/backups/`; frena antes de pasar el tope. Repetible.
-  Lo corre el dueño, o un agente con su OK al costo. Test:
-  `test/reclasificarCorrida.test.js`.
+  `sentiment` lo eligió una persona), no pasa por el filtro, no se borra y
+  se informa; si el modelo falla, queda igual, y con 3 fallas seguidas frena.
+  Sin `--si` solo informa (solo lectura, sin cargar `src/db.js`), con el
+  estimado con y sin el filtro: constantes de lo medido en `llm_calls` en
+  diciembre 2026 con la caché (0,0034 por clasificación, 0,00012 por
+  publicación en el filtro, 25 % que pasa; antes estimaba 0,012, sin caché).
+  Con `--si` exige la app apagada (su `/health` en `[::1]` o `127.0.0.1`,
+  por la forma de la respuesta), que la cuenta del modelo responda (`claveAnda`:
+  con OpenRouter, `GET /key`; con Anthropic, `POST /v1/messages/count_tokens`,
+  gratis, que da 401 con la clave rechazada y el mismo 400 que una
+  clasificación sin saldo o con el límite de gasto: `GET /v1/models` da 200
+  igual) y hace un backup nuevo y verificado en `data/backups/`; frena antes
+  de pasar el tope. Repetible. Lo corre el dueño, o un agente con su OK al
+  costo. Tests: `test/reclasificarCorrida.test.js` y
+  `test/reclasificarConFiltro.test.js`.
 
 ## Estadísticas (`src/stats.js`)
 
