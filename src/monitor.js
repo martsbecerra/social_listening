@@ -998,27 +998,33 @@ function nuevoFiltro() {
  * Decide un resultado nuevo: primero el filtro barato (si está encendido y le
  * toca) y después, salvo que lo descarte, el clasificador de siempre
  * (evaluateRelevance). Un descarte que se audita también va al clasificador,
- * con su propia fase, y si era relevante se guarda.
+ * con su propia fase, y si era relevante se guarda. Lo usa también
+ * scripts/reclasificar-corrida.js, con su fase para la clasificación y sin la
+ * línea de cada descarte.
+ * @param {object} opciones filtro (filtroBarato.crearFiltro), platform,
+ *   onUsage, presupuestoFoto; faseClasificacion: la de llm_calls para el
+ *   clasificador ('clasificacion' en el ciclo); log: dónde van las líneas
+ *   del filtro (console).
  * @returns {Promise<{ evaluation: object, filtro: string|null }>} filtro: la
  *   marca para search_seen.
  */
-async function decidirPosteo(post, keywords, { filtro, platform, onUsage, presupuestoFoto }) {
+async function decidirPosteo(post, keywords, { filtro, platform, onUsage, presupuestoFoto, faseClasificacion = 'clasificacion', log = console }) {
   const etiqueta = `(${(platform && platform.label) || 'sin red'}) @${post.account || '?'} ${post.url || ''}`;
   const visto = await runWithContext({ phase: 'filtro' }, () =>
     filtro.revisar(post, { platformLabel: platform && platform.label ? platform.label : undefined, pista: pistaDe(post, keywords).pista, autor: post.account, onUsage })
   );
   if (visto.descartar && !visto.auditar) {
-    console.log(`[filtro] descartado ${etiqueta}: ${visto.motivo}`);
+    log.log(`[filtro] descartado ${etiqueta}: ${visto.motivo}`);
     return { evaluation: { relevant: false, motivo: `filtro: ${visto.motivo}` }, filtro: visto.marca };
   }
   // La fase es la de llm_calls (src/llmRegistro.js): la auditoría se cuenta aparte.
-  const evaluation = await runWithContext({ phase: visto.descartar ? 'auditoria' : 'clasificacion' }, () =>
+  const evaluation = await runWithContext({ phase: visto.descartar ? 'auditoria' : faseClasificacion }, () =>
     evaluateRelevance(post, keywords, { platform, onUsage, presupuestoFoto })
   );
   if (!visto.descartar) return { evaluation, filtro: visto.marca };
   const marca = filtro.resolverAuditoria(evaluation);
   if (marca === filtroBarato.MARCAS.RESCATADO) {
-    console.warn(`[filtro] RESCATADO por la auditoría ${etiqueta}: el filtro dijo «${visto.motivo}» y el clasificador, «${evaluation.motivo || 'sin motivo'}»`);
+    log.warn(`[filtro] RESCATADO por la auditoría ${etiqueta}: el filtro dijo «${visto.motivo}» y el clasificador, «${evaluation.motivo || 'sin motivo'}»`);
   }
   return { evaluation, filtro: marca };
 }
@@ -2621,4 +2627,7 @@ module.exports = {
   // por URL (src/metricsRefresh.js) para cruzar la respuesta del actor.
   postCodeOf,
   guardarEvaluado,
+  // El filtro y el clasificador como en el ciclo: lo usa la reclasificación
+  // de una corrida (scripts/reclasificar-corrida.js).
+  decidirPosteo,
 };
