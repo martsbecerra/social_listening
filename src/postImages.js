@@ -81,11 +81,13 @@ const FULL_QUALITY = 80;
 
 const MAX_BYTES = 15 * 1024 * 1024;
 const TIMEOUT_MS = 15000;
-// Tope de tamaño de la imagen, en píxeles. Instagram no sirve nada de más de
-// 1440 × 1800 (2,6 megapíxeles); 12 dejan margen de sobra. El tope de bytes
+// Tope de tamaño de la imagen, en píxeles. El scraper trae el link de la
+// original, que llega a 4096 px de lado largo: en diciembre de 2026 hubo
+// 27 fotos de entre 12,1 y 13,6 megapíxeles (3024 × 4032, 3280 × 4096) que
+// el tope anterior, de 12, rechazaba. 4096 × 4096 las cubre a todas. El tope de bytes
 // no alcanza: un PNG de 7000 × 7000 pesa 200 KB y decodificarlo ocupa más de
 // 200 MB de memoria, y pueden ser tres a la vez.
-const MAX_INPUT_PIXELS = 12e6;
+const MAX_INPUT_PIXELS = 4096 * 4096; // 16,8 megapíxeles
 const MAX_CONCURRENT = 3;
 const MAX_CONSECUTIVE_FAILURES = 5;
 // Tope de una tanda entera. De sobra para una tanda normal (150 fotos del

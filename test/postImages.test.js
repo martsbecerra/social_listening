@@ -333,11 +333,17 @@ describe('postImages: reglas de la descarga', () => {
     }
   });
 
-  test('tope de tamaño de la imagen: más de 12 megapíxeles no se decodifica', async () => {
-    assert.equal(postImages.MAX_INPUT_PIXELS, 12e6);
-    // 4100 × 3000 = 12,3 megapíxeles, en un PNG que pesa muy poco.
-    const enorme = await makeImage(4100, 3000, { format: 'png' });
-    assert.ok(enorme.length < 200 * 1024, `pesa ${enorme.length} bytes: el tope de bytes no la frena`);
+  test('tope de tamaño de la imagen: 13,4 megapíxeles (3280 × 4096, la original de Instagram) se guarda', async () => {
+    const grande = await makeImage(3280, 4096);
+    const result = await postImages.savePostImage({ plataforma: 'instagram', id: 'grande', url: link() }, { fetchFn: fetchSimulado(() => respuesta(grande)) });
+    assert.equal(result.ok, true);
+  });
+
+  test('tope de tamaño de la imagen: más de 4096 × 4096 no se decodifica', async () => {
+    assert.equal(postImages.MAX_INPUT_PIXELS, 4096 * 4096);
+    // 4200 × 4100 = 17,2 megapíxeles, en un PNG que pesa muy poco.
+    const enorme = await makeImage(4200, 4100, { format: 'png' });
+    assert.ok(enorme.length < 1024 * 1024, `pesa ${enorme.length} bytes: el tope de bytes no la frena`);
     const result = await postImages.savePostImage({ plataforma: 'instagram', id: 'enorme', url: link() }, { fetchFn: fetchSimulado(() => respuesta(enorme, { type: 'image/png' })) });
     assert.deepEqual([result.ok, result.status, result.reason, result.network], [false, 'error', 'imagen-demasiado-grande', false]);
     assert.deepEqual(archivos(), []);

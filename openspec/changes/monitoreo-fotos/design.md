@@ -25,7 +25,7 @@ copias. El servidor sirve los archivos detrás del login.
 - **Reglas de la descarga.** Solo `https`; solo hosts terminados en
   `.cdninstagram.com` o `.fbcdn.net`; sin usuario, contraseña ni puerto en
   el link; sin seguir redirecciones; solo `image/*` y solo JPEG, PNG o WebP
-  de hasta 12 megapíxeles; tope de 15 MB y de 15 segundos por imagen; tres a
+  de hasta 4096 × 4096 píxeles; tope de 15 MB y de 15 segundos por imagen; tres a
   la vez con limitador propio; la tanda se corta tras cinco fotos seguidas
   con fallo y tiene un tope de 2 minutos (ver "Arreglos tras la revisión
   independiente"). En los logs va el host, nunca el link firmado.
@@ -107,7 +107,7 @@ tiene su commit y su test. Lo que quedó sin arreglar está en `tasks.md`.
   respuesta esperable y no cuenta.
 - **Tope de 2 minutos por tanda.** Con un servidor lento pero vivo nada
   cortaba: 150 fotos podían sumar más de 12 minutos de ciclo.
-- **Solo JPEG, PNG y WebP, y de hasta 12 megapíxeles.** El formato se
+- **Solo JPEG, PNG y WebP, y de hasta 4096 × 4096 píxeles** (hasta diciembre de 2026 eran 12 megapíxeles; las originales de Instagram llegan a 13,6). El formato se
   reconoce por los primeros bytes antes de pasárselo a `sharp`, que también
   abre SVG, GIF, TIFF y AVIF. El tamaño en píxeles se mira en el encabezado,
   sin decodificar.

@@ -1622,7 +1622,7 @@ copias propias en JPEG**, hechas de esa única descarga.
   Instagram y Facebook (hosts terminados en `.cdninstagram.com` o
   `.fbcdn.net`); sin seguir redirecciones; solo respuestas `image/*` y solo
   archivos JPEG, PNG o WebP (reconocidos por sus primeros bytes, no por lo
-  que diga el servidor), de hasta 12 megapíxeles; tope de 15 MB y de 15
+  que diga el servidor), de hasta 4096 × 4096 píxeles; tope de 15 MB y de 15
   segundos por imagen; tres a la vez, con un limitador propio
   (`imageLimiter`, nunca el de Apify).
 - **Cuándo se corta una tanda.** Tras cinco fotos seguidas con fallo, del

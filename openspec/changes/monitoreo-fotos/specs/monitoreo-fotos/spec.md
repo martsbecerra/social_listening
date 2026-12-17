@@ -8,7 +8,7 @@ Copia local de la foto de cada posteo de Instagram del Monitoreo, para el feed y
 
 ### Requirement: REQ-FOTO-01 — Descarga segura
 
-La imagen MUST bajarse solo por `https`, solo de hosts terminados en `.cdninstagram.com` o `.fbcdn.net`, sin usuario, contraseña ni puerto en el link y sin seguir redirecciones. La respuesta MUST ser `image/*` y el archivo MUST ser JPEG, PNG o WebP, reconocido por sus primeros bytes antes de pasárselo a la librería de imágenes: cualquier otro formato MUST rechazarse aunque el servidor lo declare como imagen. Una imagen de más de 12 megapíxeles MUST rechazarse sin decodificarla. Cada descarga MUST tener un tope de tamaño (15 MB) y de tiempo (15 segundos). Una plataforma sin lista de hosts MUST NOT bajar nada. Los logs MUST NOT llevar el link firmado.
+La imagen MUST bajarse solo por `https`, solo de hosts terminados en `.cdninstagram.com` o `.fbcdn.net`, sin usuario, contraseña ni puerto en el link y sin seguir redirecciones. La respuesta MUST ser `image/*` y el archivo MUST ser JPEG, PNG o WebP, reconocido por sus primeros bytes antes de pasárselo a la librería de imágenes: cualquier otro formato MUST rechazarse aunque el servidor lo declare como imagen. Una imagen de más de 4096 × 4096 píxeles (16,8 megapíxeles) MUST rechazarse sin decodificarla. Cada descarga MUST tener un tope de tamaño (15 MB) y de tiempo (15 segundos). Una plataforma sin lista de hosts MUST NOT bajar nada. Los logs MUST NOT llevar el link firmado.
 
 #### Scenario: Host que no es de Instagram
 
