@@ -26,6 +26,7 @@ const FOOTER_HTML = `
         <li><a href="instagram.html#tab-claims-map">Mapa de reclamos</a></li>
         <li><a href="instagram.html#tab-analysis">Análisis de publicación</a></li>
         <li><a href="instagram.html#tab-stats">Estadísticas</a></li>
+        <li><a href="instagram.html#tab-panorama">Panorama</a></li>
       </ul>
     </div>
     <div>

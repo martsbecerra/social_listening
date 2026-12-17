@@ -1726,6 +1726,20 @@ La D va sin SDD (decisión del dueño). De la E, en
   base, sin scheduler, sin Apify ni LLM), con capturas a 1366 y 375 px, en
   oscuro y con movimiento reducido.
 
+## Panorama (solapa 5 de Instagram, datos de ejemplo)
+
+Desde diciembre 2026, `instagram.html` tiene una quinta solapa, Panorama
+(tecla 5, `#tab-panorama`), sacada de la maqueta `jorgito_v7` (subida por el
+dueño, no versionada). **Por ahora todo es de ejemplo**: `public/js/panorama.js`
+genera los números con una semilla fija y no pide nada al servidor; la
+cabecera lo dice ("datos de ejemplo") y los botones que todavía no hacen
+nada (`data-demo`) muestran un aviso (`.toast`). `main.js` llama a
+`window.openPanorama` al abrirla: dibuja todo la primera vez y después
+rehace las columnas y las nubes (oculta mide 0). Estilos al final de
+`styles.css` (prefijo `pan`, `.vol`, `.hb`, `.geo`, `.quotes`, `.pd`); el
+diálogo de la publicación es `#postDlg`. Conectarla a datos reales es
+otro paso.
+
 ## Vista Feed del Monitoreo (solo Instagram)
 
 El Monitoreo de Instagram tiene dos vistas, Feed (tarjetas, la de por
