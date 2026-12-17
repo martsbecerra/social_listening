@@ -185,7 +185,11 @@ describe('con la base', { concurrency: false }, () => {
 
   test('monitor.js y el script de reclasificar marcan su fase', () => {
     const leer = (f) => fs.readFileSync(path.join(__dirname, '..', ...f.split('/')), 'utf8');
-    assert.match(leer('src/monitor.js'), /runWithContext\(\{ phase: visto\.descartar \? 'auditoria' : 'clasificacion' \}, \(\) =>\r?\n +evaluateRelevance\(/);
+    // El clasificador lleva la fase de quien llama: 'clasificacion' en el ciclo
+    // (por defecto) y 'reclasificacion' en el script.
+    assert.match(leer('src/monitor.js'), /runWithContext\(\{ phase: visto\.descartar \? 'auditoria' : faseClasificacion \}, \(\) =>\r?\n +evaluateRelevance\(/);
+    assert.match(leer('src/monitor.js'), /async function decidirPosteo\(post, keywords, \{[^}]*faseClasificacion = 'clasificacion'/);
+    assert.match(leer('scripts/reclasificar-corrida.js'), /faseClasificacion: 'reclasificacion'/);
     assert.match(leer('src/monitor.js'), /runWithContext\(\{ phase: 'filtro' \}, \(\) =>\r?\n +filtro\.revisar\(/);
     assert.match(leer('src/monitor.js'), /runWithContext\(\{ phase: 'backfill' \}, \(\) => backfillSinCandado\(/);
     assert.match(leer('scripts/reclasificar-corrida.js'), /runWithContext\(\{ phase: 'reclasificacion' \}/);

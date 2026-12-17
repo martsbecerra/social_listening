@@ -2793,22 +2793,34 @@ Rama `clasificacion-foto-y-exclusiones`. Tests: `clasificarConFoto`,
   en su propia línea. Todavía sin pantalla.
 - **Reclasificar una corrida que quedó sin clasificar.** El 25/11/2026 la
   clave de OpenRouter venció y la corrida #61 guardó sus 1.183 publicaciones
-  "sin clasificar". El backfill las completaría pero no saca las no
-  relevantes; `scripts/reclasificar-corrida.js` hace lo que habría hecho el
-  ciclo:
+  "sin clasificar"; el 14/12/2026 la #75 guardó así 2.879, con la cuenta de
+  Anthropic en su límite de gasto. El backfill las completaría pero no saca
+  las no relevantes; `scripts/reclasificar-corrida.js` hace lo que habría
+  hecho el ciclo (`monitor.decidirPosteo`, el filtro previo incluido):
 
   ```
   node scripts/reclasificar-corrida.js --corrida 61          # solo informa: cuántas, por término, costo estimado
   node scripts/reclasificar-corrida.js --corrida 61 --si     # clasifica (gasta en el modelo)
   ```
 
-  Las relevantes se completan; las no relevantes salen de la tabla (y sus
-  fotos) y quedan como descartadas en `search_seen`; las de una cuenta
-  excluida salen sin pasar por el modelo; las que tienen el tono puesto a
-  mano no se borran y se informan. Con `--si` exige la app apagada y la
-  clave andando, hace antes un backup verificado (`data/backups/`), corre 4
-  a la vez y frena antes de pasar `--tope` (US$ 16) o con 3 fallas seguidas
-  del modelo. Si se corta, se vuelve a correr y sigue con lo que falta.
+  Con `FILTRO_BARATO=1` (el mismo interruptor del ciclo; `--sin-filtro` lo
+  apaga para esta corrida del script) cada una pasa primero por el filtro
+  previo, con sus reglas: lo directo va al clasificador, un descarte sale como
+  no relevante ("filtro: …", con la marca en `search_seen.filtro`) y una
+  parte de los descartes se audita. Las relevantes se completan; las no
+  relevantes salen de la tabla (y sus fotos) y quedan como descartadas en
+  `search_seen`; las de una cuenta excluida salen sin pasar por el modelo;
+  las que tienen el tono puesto a mano no pasan por el filtro, no se borran y
+  se informan. Sin `--si` dice cuántas pasan por el filtro y el costo
+  estimado, con y sin él (lo medido en diciembre de 2026 con la caché: US$
+  0,0034 por clasificación y 0,00012 por publicación en el filtro, que deja
+  pasar una de cada cuatro). Con `--si` exige la app apagada y que la cuenta
+  del modelo responda (con Anthropic, contar los tokens de un mensaje: es
+  gratis y da el mismo error que una clasificación con la clave rechazada,
+  sin saldo o con el límite de gasto), hace antes un backup verificado
+  (`data/backups/`), corre 4 a la vez y frena antes de pasar `--tope` (US$
+  16) o con 3 fallas seguidas del modelo. Si se corta, se vuelve a correr y
+  sigue con lo que falta.
 
 ---
 
@@ -2874,8 +2886,8 @@ seguidas lo apagan por lo que queda de esa corrida.
 - **Qué va directo al clasificador:** lo que llega al piso del alcance, lo que
   nombra a Jorge Macri, lo que no trae sus métricas y lo que tiene poco o
   ningún texto (el de la foto de respaldo). Solo mira resultados de búsqueda
-  de Instagram, en el ciclo: el backfill, `scripts/reclasificar-corrida.js` y
-  X no lo usan.
+  de Instagram, en el ciclo y en `scripts/reclasificar-corrida.js`: el
+  backfill y X no lo usan.
 - **Cada descarte** queda en `search_seen` como los del clasificador
   (`descartado`), con motivo "filtro: …", su costo y su línea de log.
 - **Auditoría:** `FILTRO_AUDITORIA_PCT` (10) % de los descartes, elegidos por
