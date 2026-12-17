@@ -20,7 +20,7 @@
 const { ANALYSIS_JSON_SCHEMA } = require('../analysisSchema');
 const { addTokenUsage, fromOpenRouterUsage } = require('./usage');
 const { getAnalysisModel } = require('./providerConfig');
-const { salidaCortadaError, conGasto } = require('./errors');
+const { salidaCortadaError, conGasto, cuentaCaidaOpenRouter } = require('./errors');
 const { contenidoOpenRouter } = require('./imagenes');
 
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
@@ -331,12 +331,18 @@ function mapOpenRouterHttpError(status, data) {
   const e = new Error(`OpenRouter falló: ${msg}`);
   e.isApiFailure = true;
   e.status = status;
+  // Sin saldo, con un tope de gasto lleno o la clave rechazada: el monitoreo
+  // deja de llamar al modelo por lo que queda de la corrida (./errors.js).
+  const caida = cuentaCaidaOpenRouter(status, data);
+  if (caida) e.cuentaCaida = caida;
 
   // Ningún userMessage nombra una variable del .env (va al navegador): el
   // nombre de la variable queda en el log.
   if (status === 401) {
     console.error('[llm] OpenRouter rechazó la clave: revisá OPENROUTER_API_KEY en el .env.');
     e.userMessage = 'La clave de OpenRouter del servidor es inválida. Falta configuración del servidor.';
+  } else if (caida && caida.motivo === 'limite') {
+    e.userMessage = 'La cuenta de OpenRouter llegó a su límite de gasto. Hay que subirlo en https://openrouter.ai/settings o esperar a que se renueve.';
   } else if (status === 402 || /insufficient|credits|balance/i.test(msg)) {
     e.userMessage =
       'Tu cuenta de OpenRouter no tiene crédito suficiente. Cargá saldo en https://openrouter.ai/settings/credits e intentá de nuevo.';

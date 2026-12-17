@@ -207,7 +207,10 @@ async function preguntar(caption, { platformLabel = 'Instagram', pista = null, a
   } catch (err) {
     // Un intento fallido también se cobra (err.tokenUsage).
     avisarUso(err && err.tokenUsage);
-    return { decision: 'pasar', motivo: null, fallo: true, error: String((err && err.message) || err).slice(0, 200) };
+    const fallo = { decision: 'pasar', motivo: null, fallo: true, error: String((err && err.message) || err).slice(0, 200) };
+    // Cuenta caída (sin saldo, límite de gasto, clave): el clasificador
+    // tampoco va a contestar. Se avisa en vez de dejar pasar.
+    return err && err.cuentaCaida ? { ...fallo, cuentaCaida: err.cuentaCaida } : fallo;
   }
 }
 
@@ -230,9 +233,10 @@ function crearFiltro({ config, reachRule, log = console.warn }) {
     /**
      * @param {object} post un resultado de búsqueda nuevo
      * @param {object} options ver preguntar
-     * @returns {Promise<{ descartar: boolean, auditar: boolean, motivo: string|null, marca: string|null }>}
+     * @returns {Promise<{ descartar: boolean, auditar: boolean, motivo: string|null, marca: string|null, cuentaCaida?: object }>}
      *   marca: lo que va a search_seen.filtro si no hay nada más que decir
-     *   (la de un auditado sale de resolverAuditoria).
+     *   (la de un auditado sale de resolverAuditoria). cuentaCaida: el
+     *   proveedor no atiende a la cuenta (src/llm/errors.js).
      */
     async revisar(post, options) {
       const pasa = (marca) => ({ descartar: false, auditar: false, motivo: null, marca });
@@ -242,6 +246,9 @@ function crearFiltro({ config, reachRule, log = console.warn }) {
         return pasa(MARCAS.DIRECTA);
       }
       const r = await preguntar(post.caption, options);
+      // Cuenta caída: no es una falla del filtro (no cuenta para apagarlo).
+      // Quien llama deja la publicación pendiente (src/monitor.js).
+      if (r.cuentaCaida) return { ...pasa(null), cuentaCaida: r.cuentaCaida };
       if (r.fallo) {
         cuenta.fallas += 1;
         seguidas += 1;

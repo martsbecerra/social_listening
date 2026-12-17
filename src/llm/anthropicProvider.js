@@ -15,7 +15,7 @@ const { jsonSchemaOutputFormat } = require('@anthropic-ai/sdk/helpers/json-schem
 const { ANALYSIS_JSON_SCHEMA } = require('../analysisSchema');
 const { addTokenUsage, fromAnthropicUsage } = require('./usage');
 const { getAnalysisModel } = require('./providerConfig');
-const { SALIDA_CORTADA, salidaCortadaError, conGasto } = require('./errors');
+const { SALIDA_CORTADA, salidaCortadaError, conGasto, cuentaCaidaAnthropic } = require('./errors');
 const { contenidoAnthropic } = require('./imagenes');
 
 const client = new Anthropic();
@@ -78,6 +78,8 @@ async function requestStructuredAnalysis({ system, userPrompt, schema, model: mo
     } catch (err) {
       lastError = err;
       if (err && err.code === SALIDA_CORTADA) throw conGasto(err, usage);
+      // Cuenta caída (sin saldo, límite de gasto, clave): otro intento da lo mismo.
+      if (err && cuentaCaidaAnthropic(err.status, err.error?.error?.message, err.error?.error?.type)) throw conGasto(mapAnthropicError(err), usage);
       console.warn(
         `Anthropic structured output intento ${attempt}/${STRUCTURED_OUTPUT_MAX_ATTEMPTS} falló:`,
         err.message
@@ -132,6 +134,10 @@ function mapAnthropicError(err) {
   e.isApiFailure = true;
   e.status = err.status;
   const mensajeApi = err.error?.error?.message || '';
+  // Sin saldo, con el límite de gasto lleno o la clave rechazada: el
+  // monitoreo deja de llamar al modelo por lo que queda de la corrida.
+  const caida = cuentaCaidaAnthropic(err.status, mensajeApi, err.error?.error?.type);
+  if (caida) e.cuentaCaida = caida;
   if (err.status === 401) {
     // El nombre de la variable, solo en el log: el userMessage va al navegador.
     console.error('[llm] Anthropic rechazó la clave: revisá ANTHROPIC_API_KEY en el .env.');
@@ -139,6 +145,8 @@ function mapAnthropicError(err) {
   } else if (err.status === 400 && /credit balance is too low/i.test(mensajeApi)) {
     e.userMessage =
       'Tu cuenta de Anthropic no tiene crédito suficiente. Cargá saldo en https://console.anthropic.com/settings/billing e intentá de nuevo.';
+  } else if (caida && caida.motivo === 'limite') {
+    e.userMessage = 'La cuenta de Anthropic llegó a su límite de gasto. Hay que subirlo en la consola de Anthropic o esperar a que se renueve.';
   } else if (err.status === 429) {
     e.userMessage = 'Se alcanzó el límite de uso de Claude por el momento. Esperá unos minutos e intentá de nuevo.';
   } else if (err.userMessage) {

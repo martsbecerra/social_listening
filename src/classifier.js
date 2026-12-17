@@ -231,10 +231,12 @@ function logClassifierFailure(err) {
  *   (postImages.imageForModel); se pide solo si hace falta. presupuestoFoto:
  *   el tope de llamadas con foto del ciclo (clasificadorFoto
  *   .crearPresupuestoFoto); sin él, uno nuevo con CLASIFICADOR_FOTO_MAX.
- * @returns {Promise<{ relevant: boolean, title: string|null, sentiment: string|null, tema: string|null, motivo: string|null, unclassified?: true, conFoto?: true }>}
+ * @returns {Promise<{ relevant: boolean, title: string|null, sentiment: string|null, tema: string|null, motivo: string|null, unclassified?: true, conFoto?: true, cuentaCaida?: object }>}
  *   tema: una de TEMAS (nombre canónico de la categoría); null solo si no
  *   se pudo clasificar. conFoto: la decisión salió de una llamada con la
- *   portada.
+ *   portada. cuentaCaida: { proveedor, motivo } si el proveedor no atiende a
+ *   la cuenta (sin saldo, límite de gasto, clave rechazada; ver
+ *   src/llm/errors.js): viene con unclassified, y quien llama decide.
  *
  * LA FOTO COMO RESPALDO (noviembre 2026; ver src/clasificadorFoto.js):
  *   1. Sin texto, o con menos de 40 caracteres de texto útil: una sola
@@ -328,6 +330,10 @@ async function clasificarPosteo(
     } catch (err) {
       // Un intento fallido también se cobra (err.tokenUsage, ver src/llm/errors.js).
       avisarUso(err && err.tokenUsage);
+      // Cuenta caída (sin saldo, límite de gasto, clave): no es una falla de
+      // esta publicación. Se avisa a quien llama, que deja de llamar al modelo
+      // (el monitoreo la deja pendiente; ver src/monitor.js).
+      if (err && err.cuentaCaida) return { resultado: { ...unclassifiedResult(), cuentaCaida: err.cuentaCaida }, necesitaImagen: false };
       logClassifierFailure(err);
       return { resultado: unclassifiedResult(), necesitaImagen: false };
     }
