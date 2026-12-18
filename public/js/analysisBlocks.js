@@ -33,12 +33,16 @@ let anaFranja = null; // el índice del tramo elegido, o null
 let anaAsksOpen = false; // "Pedidos y preguntas" desplegado entero
 let anaPerfEstado = null; // la revisión de perfiles de la franja: { fase, ... }
 let anaPerfSeq = 0; // descarta respuestas de otra franja o de otro análisis
+// Las marcas de "Revisar perfiles" (el veredicto lo calcula el servidor al leer).
 const ANA_PERFIL = {
-  posible_bot: { cls: 'bot', label: 'posible bot' },
-  dudosa: { cls: 'dud', label: 'dudosa' },
-  no_existe: { cls: 'bot', label: 'ya no existe' },
-  normal: { cls: 'okp', label: 'perfil normal' },
+  cuenta_bot: { cls: 'bot', label: 'cuenta bot', varios: 'cuentas bot' },
+  posible_bot: { cls: 'bot-p', label: 'posible bot', varios: 'posibles bots' },
+  cuenta_troll: { cls: 'trl', label: 'cuenta troll', varios: 'cuentas troll' },
+  posible_troll: { cls: 'trl-p', label: 'posible troll', varios: 'posibles trolls' },
+  no_existe: { cls: 'bot-p', label: 'ya no existe', varios: 'ya no existen' },
+  normal: { cls: 'okp', label: 'perfil normal', varios: 'normales' },
 };
+const ANA_PERFIL_ORDEN = ['cuenta_bot', 'posible_bot', 'cuenta_troll', 'posible_troll', 'no_existe', 'normal'];
 
 const ANA_TONO = {
   positivo: { bar: 'bg-pos', text: 'sent-pos', label: 'Positivo' },
@@ -121,6 +125,7 @@ const anaB = {
   franjaMore: document.getElementById('anaFranjaMore'),
   perfBtn: document.getElementById('anaPerfBtn'),
   perf: document.getElementById('anaPerf'),
+  perfRes: document.getElementById('anaPerfRes'),
   top: document.getElementById('anaTop'),
   topNote: document.getElementById('anaTopNote'),
   topSeg: document.getElementById('anaTopSeg'),
@@ -1289,7 +1294,9 @@ function anaPerfilDe(usuario) {
 
 function anaPerfilChip(pf) {
   const def = ANA_PERFIL[pf.veredicto] || ANA_PERFIL.normal;
-  const chip = anaEl('span', `pf ${def.cls}`, pf.senales && pf.senales.length && pf.veredicto !== 'normal' ? `${def.label} · ${pf.senales.slice(0, 3).join(', ')}` : def.label);
+  // En la marca, el grado y hasta dos señales del perfil (lo de cómo escribe va en el tooltip).
+  const delPerfil = (pf.senales || []).filter((x) => !/^comentarios? negativos? en castellano$/.test(x));
+  const chip = anaEl('span', `pf ${def.cls}`, delPerfil.length && pf.veredicto !== 'normal' ? `${def.label} · ${delPerfil.slice(0, 2).join(', ')}` : def.label);
   const cuando = pf.revisadoAt ? new Date(pf.revisadoAt) : null;
   chip.dataset.tipTitle = 'Revisión del perfil';
   chip.dataset.tip = `${(pf.senales || []).join('\n') || 'Sin señales de bot.'}${cuando && !Number.isNaN(cuando.getTime()) ? `\nRevisado el ${cuando.toLocaleDateString('es-AR')}` : ''}\nSon señales, no una prueba: mirá el perfil.`;
@@ -1329,6 +1336,7 @@ function anaRenderFranja() {
   anaB.franjaMore.hidden = !(lista.length > ANA_FRANJA_VER);
   anaB.franjaMore.textContent = `Ver los ${formatCount(lista.length)} en la lista de comentarios ↓`;
   anaB.perfBtn.disabled = !lista.length || Boolean(anaPerfEstado && anaPerfEstado.fase === 'revisando');
+  anaRenderPerfResumen(t.perfiles);
   anaRenderPerf();
   anaFitAsks();
 }
@@ -1348,6 +1356,23 @@ anaB.franjaMore.addEventListener('click', () => {
   anaSelCambio();
   anaB.cmtsTitle.closest('.card').scrollIntoView({ behavior: anaReducedMotion() ? 'auto' : 'smooth', block: 'start' });
 });
+
+// El renglón fijo de lo ya revisado en la franja (lo cuenta el servidor):
+// "40 de 44 cuentas revisadas · 3 cuentas bot · 2 posibles trolls".
+function anaResumenTexto(r) {
+  if (!r || !r.revisadas) return '';
+  const partes = ANA_PERFIL_ORDEN.filter((k) => k !== 'normal' && r.veredictos && r.veredictos[k] > 0).map((k) => {
+    const n = r.veredictos[k];
+    return `${formatCount(n)} ${n === 1 ? ANA_PERFIL[k].label : ANA_PERFIL[k].varios}`;
+  });
+  return `${formatCount(r.revisadas)} de ${anaPlural(r.cuentas, 'cuenta revisada', 'cuentas revisadas')}${partes.length ? ` · ${partes.join(' · ')}` : ' · ninguna parece bot ni troll'}`;
+}
+
+function anaRenderPerfResumen(r) {
+  const texto = anaResumenTexto(r);
+  anaB.perfRes.hidden = !texto;
+  anaB.perfRes.textContent = texto;
+}
 
 // --- Revisar perfiles (solo admin; el servidor lo vuelve a exigir) -------
 
@@ -1391,10 +1416,7 @@ function anaRenderPerf() {
   }
   if (e.fase === 'listo') {
     const r = e.r;
-    const vals = Object.values(r.perfiles || {});
-    const bots = vals.filter((p) => p.veredicto === 'posible_bot' || p.veredicto === 'no_existe').length;
-    const dud = vals.filter((p) => p.veredicto === 'dudosa').length;
-    partes.push(anaEl('p', '', `Listo: ${anaPlural(vals.length, 'cuenta revisada', 'cuentas revisadas')} · ${anaPlural(bots, 'posible bot', 'posibles bots')} · ${anaPlural(dud, 'dudosa', 'dudosas')}${r.fallaron ? ` · ${formatCount(r.fallaron)} sin respuesta de Apify` : ''}.`));
+    partes.push(anaEl('p', '', `Listo. Las marcas quedan guardadas y se ven en cada comentario.${r.fallaron ? ` ${anaPlural(r.fallaron, 'cuenta quedó', 'cuentas quedaron')} sin respuesta de Apify.` : ''}`));
   }
   anaB.perf.replaceChildren(...partes);
 }
@@ -1419,13 +1441,17 @@ async function anaPerfConfirmar() {
   if (!anaShown || anaFranja === null || !anaPerfEstado || anaPerfEstado.fase !== 'costo') return;
   const seq = ++anaPerfSeq;
   const id = anaShown.id;
+  const franja = anaFranja;
   anaPerfEstado = { fase: 'revisando', r: anaPerfEstado.r };
   anaRenderFranja();
   try {
-    const r = await anaApi(anaPerfUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ franja: anaFranja, confirmar: true }) });
+    const r = await anaApi(anaPerfUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ franja, confirmar: true }) });
     // Las marcas quedan en la vista aunque la persona ya haya cambiado de franja.
     if (anaShown && anaShown.id === id && anaShown.vista) {
       anaShown.vista.perfiles = { ...(anaShown.vista.perfiles || {}), ...(r.perfiles || {}) };
+      const c = anaTramos();
+      if (c && c.tramos[franja] && r.franjaResumen) c.tramos[franja].perfiles = r.franjaResumen;
+      anaRenderSeg();
       anaRenderCmts();
     }
     if (seq !== anaPerfSeq) return;
@@ -2029,9 +2055,23 @@ const ANA_SEG_NA = {
   resp: { label: 'Respuestas', tip: 'las respuestas se traen desde los análisis nuevos' },
 };
 
+// ¿La cuenta quedó marcada como bot (cuenta o posible) o como troll?
+function anaEsSospechoso(usuario, tipo) {
+  const pf = anaPerfilDe(usuario);
+  return Boolean(pf && (pf.veredicto === `cuenta_${tipo}` || pf.veredicto === `posible_${tipo}`));
+}
+
 function anaRenderSeg() {
   const disponible = { q: anaEsV2(), resp: anaConRespuestas(anaVista()) };
   if (disponible[anaCmtFilter] === false) anaCmtFilter = 'top';
+  // "Bots" y "Trolls" aparecen solo si hay alguno marcado entre los que comentaron.
+  const v = anaVista();
+  for (const tipo of ['bot', 'troll']) {
+    const hay = Boolean(v && v.comentarios.some((c) => !c.deLaCuenta && anaEsSospechoso(c.usuario, tipo)));
+    const b = anaB.cmtSeg.querySelector(`[data-f="${tipo}"]`);
+    if (b) b.hidden = !hay;
+    if (!hay && anaCmtFilter === tipo) anaCmtFilter = 'top';
+  }
   anaB.cmtSeg.querySelectorAll('button').forEach((b) => {
     const on = b.dataset.f === anaCmtFilter;
     b.classList.toggle('on', on);
@@ -2094,6 +2134,7 @@ function anaFilteredCmts(base) {
   if (anaCmtFilter === 'q') list = list.filter((c) => c.pedido === true);
   else if (anaCmtFilter === 'resp') list = list.filter((c) => c.esRespuesta);
   else if (anaCmtFilter === 'ver') list = list.filter((c) => c.verificada);
+  else if (anaCmtFilter === 'bot' || anaCmtFilter === 'troll') list = list.filter((c) => !c.deLaCuenta && anaEsSospechoso(c.usuario, anaCmtFilter));
   else if (anaCmtFilter !== 'all') list = list.filter((c) => c.tono === anaCmtFilter);
   // Los números ya siguen la charla: el análisis pone cada respuesta detrás de su comentario.
   return [...list].sort(anaEnHilo() ? (p, q) => p.n - q.n : porLikes);

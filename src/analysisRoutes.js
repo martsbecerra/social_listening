@@ -101,6 +101,11 @@ function vistaDe(analisis) {
   });
   vista.imagen = imagenDe(analisis);
   vista.perfiles = perfilesDeVista(analisis.plataforma, vista);
+  // Por franja, lo ya revisado (el renglón fijo debajo de "Cuándo comentaron").
+  const cuando = vista.tiempo && vista.tiempo.cuando;
+  if (cuando && Array.isArray(cuando.tramos)) {
+    cuando.tramos = cuando.tramos.map((t, i) => ({ ...t, perfiles: perfilesRevision.resumenFranja(vista, i) }));
+  }
   return vista;
 }
 
@@ -449,7 +454,7 @@ function register(app) {
       return res.status(502).json({ error: 'Apify no respondió: no se pudo revisar ningún perfil. Probá de nuevo más tarde.' });
     }
     const perfiles = perfilesDeVista(plataforma, vista, deFranja.usuarios);
-    return res.json({ ...resumen, fallaron, perfiles });
+    return res.json({ ...resumen, fallaron, perfiles, franjaResumen: perfilesRevision.resumenFranja(vista, franja, perfiles) });
   }));
 
   app.get('/api/analisis/:id/comentarios.csv', (req, res) => {

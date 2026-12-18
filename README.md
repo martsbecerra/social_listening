@@ -2450,12 +2450,32 @@ SDD en `openspec/changes/analisis-perfiles/`. Tests:
   'details'`, US$ 0,0023 por perfil, lotes de 10, fase `perfiles` con el id
   del análisis). Antes de gastar muestra cuántas cuentas, cuántas ya están
   revisadas (no se pagan por 30 días) y el costo. Marca cada comentario con
-  "posible bot" (dos señales o más), "dudosa" (una), "perfil normal" o "ya
-  no existe", con los motivos: 0 publicaciones, menos de 10 seguidores,
-  sigue a muchos y lo siguen pocos, sin foto, sin nombre ni descripción,
-  usuario con muchos números. Son señales, no una prueba. Tabla
+  "cuenta bot", "posible bot", "cuenta troll", "posible troll", "perfil
+  normal" o "ya no existe", con los motivos (desde el 18/12/2026; antes
+  "posible bot" y "dudosa"):
+  - **bot**: nombre o descripción en otro alfabeto, comentarios genéricos o
+    que no tienen que ver con el posteo, sigue a muchos y lo siguen pocos, 0
+    publicaciones, menos de 10 seguidores, usuario con muchos números, sin
+    nombre ni descripción, sin foto (3 señales o más: cuenta bot; 2: posible);
+  - **troll**: comentarios negativos en castellano (el tono que ya marcó el
+    modelo, sin gastar más) y, además, señales del perfil: menos de 10
+    publicaciones, sin foto, menos de 50 seguidores o comentó en 3 o más
+    publicaciones analizadas (3 o más: cuenta troll; 2: posible). Alguien que
+    solo critica no es un troll.
+
+  El veredicto se calcula al abrir el análisis con los datos del perfil
+  guardados: cambiar una regla vale para lo ya revisado sin volver a pagar.
+  Debajo de la franja queda fijo lo revisado ("22 de 32 cuentas revisadas ·
+  7 cuentas bot · 2 cuentas troll"), y la lista de comentarios suma los
+  filtros "Bots" y "Trolls". Son señales, no una prueba. Tabla
   `perfiles_revisados`; ruta `POST /api/analisis/:id/revisar-perfiles`
   (`{ franja, confirmar }`, en `RUTAS_GASTO`).
+- **Hora del reloj** (opción A, 18/12/2026): el eje de "Cuándo comentaron"
+  va en hora de Argentina, con la línea "publicada 08:30", el chip
+  "Publicada mié 17/12 · 08:30", el pico y el segundo pico como "11 a 12 h
+  (+3 h)". Las franjas arrancan en hora redonda (por hora, en punto; de a 6
+  h, a las 0, 6, 12 y 18; por día, a la medianoche); un análisis anterior
+  las tiene desde la publicación y dice "11:30 a 12:30 h".
 - **Alto parejo**: las tarjetas de cada fila de la solapa tienen el mismo
   alto; "Pedidos y preguntas" se corta al alto de "Cuándo comentaron" con
   "Ver N más".

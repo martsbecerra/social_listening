@@ -157,6 +157,9 @@ describe('la ruta', { concurrency: false }, () => {
     assert.deepEqual(pedidas.sort(), ['marta.liniers', 'user84729103', 'user84729177']);
     assert.equal(j.perfiles.user84729103.veredicto, 'cuenta_bot');
     assert.equal(j.perfiles['marta.liniers'].veredicto, 'normal');
+    assert.equal(j.franjaResumen.cuentas, 3);
+    assert.equal(j.franjaResumen.revisadas, 3);
+    assert.equal(j.franjaResumen.veredictos.cuenta_bot, 2);
     const otra = await (await revisar({ franja: 1 })).json();
     assert.equal(otra.yaRevisadas, 3);
     assert.equal(otra.aConsultar, 0);
@@ -164,6 +167,8 @@ describe('la ruta', { concurrency: false }, () => {
     const a = await (await fetch(`${base}/api/analisis/${id}?plataforma=instagram`)).json();
     assert.equal(a.vista.perfiles.user84729177.veredicto, 'cuenta_bot');
     assert.equal(a.vista.perfiles.vecino1, undefined, 'el de otra franja no se revisó');
+    assert.deepEqual(a.vista.tiempo.cuando.tramos[1].perfiles, j.franjaResumen, 'la vista trae lo revisado de cada franja');
+    assert.equal(a.vista.tiempo.cuando.tramos[0].perfiles.revisadas, 0);
     assert.equal(db.countPublicacionesPorUsuario('instagram', ['USER84729103', 'nadie']).get('user84729103'), 1);
     assert.equal(db.countPublicacionesPorUsuario('instagram', ['nadie']).size, 0);
   });

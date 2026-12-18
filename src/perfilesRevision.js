@@ -170,6 +170,27 @@ function usuariosDeFranja(vista, indice) {
   return { tramo, usuarios };
 }
 
+/**
+ * Lo revisado de una franja, para el renglón fijo de la pantalla: cuántas
+ * cuentas distintas comentaron, cuántas se revisaron y cuántas de cada
+ * veredicto.
+ * @param {object} vista con vista.perfiles (usuario → { veredicto })
+ * @returns {null | { cuentas: number, revisadas: number, veredictos: Record<string, number> }}
+ */
+function resumenFranja(vista, indice, perfiles = vista && vista.perfiles) {
+  const deFranja = usuariosDeFranja(vista, indice);
+  if (!deFranja) return null;
+  const veredictos = Object.fromEntries(VEREDICTOS.map((v) => [v, 0]));
+  let revisadas = 0;
+  for (const u of deFranja.usuarios) {
+    const p = perfiles && perfiles[u];
+    if (!p) continue;
+    revisadas += 1;
+    if (p.veredicto in veredictos) veredictos[p.veredicto] += 1;
+  }
+  return { cuentas: deFranja.usuarios.length, revisadas, veredictos };
+}
+
 /** ¿Una revisión guardada sigue valiendo? */
 function vigente(revisadoAt, ahora = Date.now()) {
   const t = Date.parse(revisadoAt);
@@ -194,6 +215,7 @@ module.exports = {
   enCastellano,
   comentarioGenerico,
   usuariosDeFranja,
+  resumenFranja,
   vigente,
   enLotes,
 };
