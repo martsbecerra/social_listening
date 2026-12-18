@@ -2459,7 +2459,8 @@ SDD en `openspec/changes/analisis-perfiles/`. Tests:
     nombre ni descripción, sin foto (3 señales o más: cuenta bot; 2: posible);
   - **troll**: comentarios negativos en castellano (el tono que ya marcó el
     modelo, sin gastar más) y, además, señales del perfil: menos de 10
-    publicaciones, sin foto, menos de 50 seguidores o comentó en 3 o más
+    publicaciones, sin foto, menos de 50 seguidores (o pocos para los que
+    sigue: sigue a 100 o más y lo siguen menos de un tercio) o comentó en 3 o más
     publicaciones analizadas (3 o más: cuenta troll; 2: posible). Alguien que
     solo critica no es un troll.
 

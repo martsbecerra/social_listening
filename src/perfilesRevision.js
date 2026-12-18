@@ -25,8 +25,8 @@ const VIGENCIA_DIAS = 30;
 //   muchos números, sin nombre ni descripción, sin foto);
 // - troll: escribe en castellano y con tono negativo (lo leyó el modelo que
 //   ya clasifica los comentarios: no se gasta nada más) y además el perfil
-//   da señales: pocas publicaciones, sin foto, pocos seguidores o comenta en
-//   varias publicaciones analizadas. Alguien que solo critica fuerte NO es
+//   da señales: pocas publicaciones, sin foto, pocos seguidores (o pocos
+//   para los que sigue) o comenta en varias publicaciones analizadas. Alguien que solo critica fuerte NO es
 //   un troll: hacen falta al menos dos de esas señales.
 // "posible" y "cuenta" son el grado. El veredicto se calcula AL LEER con los
 // datos del perfil guardados y los comentarios de ese análisis: cambiar una
@@ -38,6 +38,9 @@ const SIGUE_A_MUCHOS = 500;
 const TROLL_POSTEOS_POCOS = 10;
 const TROLL_SEGUIDORES_POCOS = 50;
 const TROLL_PUBLICACIONES = 3;
+// Sigue al menos a 100 y lo siguen menos de un tercio de esos.
+const TROLL_SIGUE_MIN = 100;
+const TROLL_PROPORCION = 3;
 
 // Letras de otros alfabetos: cirílico, griego, hebreo, árabe, devanagari,
 // tailandés, japonés, chino y coreano.
@@ -131,6 +134,10 @@ function evaluarPerfil(usuario, p, ctx = {}) {
     if (posteos !== null && posteos < TROLL_POSTEOS_POCOS) troll.push(posteos === 0 ? '0 publicaciones' : `${posteos} ${posteos === 1 ? 'publicación' : 'publicaciones'}`);
     if (sinFoto) troll.push('sin foto de perfil');
     if (seguidores !== null && seguidores < TROLL_SEGUIDORES_POCOS) troll.push(`${seguidores} ${seguidores === 1 ? 'seguidor' : 'seguidores'}`);
+    // Pocos seguidores para los que sigue (aunque no sean "pocos" en sí).
+    else if (seguidos !== null && seguidores !== null && seguidos >= TROLL_SIGUE_MIN && seguidores * TROLL_PROPORCION < seguidos) {
+      troll.push(`sigue a ${seguidos} y lo siguen ${seguidores}`);
+    }
     const pubs = numero(ctx.publicaciones);
     if (pubs !== null && pubs >= TROLL_PUBLICACIONES) troll.push(`comentó en ${pubs} publicaciones analizadas`);
   }

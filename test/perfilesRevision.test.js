@@ -51,6 +51,9 @@ describe('las señales de un perfil', () => {
     const cuenta = pr.evaluarPerfil('juan', { ...vecino, posteos: 3, seguidores: 30, conFoto: false }, { comentarios: critica, publicaciones: 5 });
     assert.equal(cuenta.veredicto, 'cuenta_troll');
     assert.ok(cuenta.senales.includes('comentó en 5 publicaciones analizadas'));
+    // Pocos seguidores para los que sigue y sin foto (decisión del dueño): posible troll.
+    const raro = pr.evaluarPerfil('juan', { ...vecino, seguidores: 120, seguidos: 900, conFoto: false }, { comentarios: critica, publicaciones: 1 });
+    assert.deepEqual(raro, { veredicto: 'posible_troll', senales: ['comentario negativo en castellano', 'sin foto de perfil', 'sigue a 900 y lo siguen 120'] });
     // Positivo, con el mismo perfil: no es troll.
     assert.equal(pr.evaluarPerfil('juan', { ...vecino, posteos: 3, seguidores: 30, conFoto: false }, { comentarios: [{ texto: 'Muy bien la obra de la plaza', tono: 'positivo', sobrePosteo: true, temaId: 1 }], publicaciones: 5 }).veredicto, 'normal');
   });

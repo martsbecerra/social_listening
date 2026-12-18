@@ -2194,7 +2194,8 @@ públicas). La F va en dos PR: F1 (modelo y servidor, tag `v4-fase-f1`) y F2
   seguidores, usuario con muchos números, sin nombre ni descripción, sin
   foto (3 o más, cuenta; 2, posible). Troll: comentarios negativos en
   castellano (el tono que ya puso el modelo, sin gasto nuevo) Y señales del
-  perfil: menos de 10 publicaciones, sin foto, menos de 50 seguidores, comentó
+  perfil: menos de 10 publicaciones, sin foto, menos de 50 seguidores (o pocos
+  para los que sigue: sigue a 100 o más y lo siguen menos de un tercio), comentó
   en 3 o más publicaciones analizadas (`db.countPublicacionesPorUsuario`);
   3 o más, cuenta; 2, posible. Criticar solo nunca es troll. Cambiar una
   regla vale para todo lo ya revisado sin pagar de nuevo. Cada tramo trae
