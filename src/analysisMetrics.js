@@ -180,6 +180,30 @@ function emojisResumen(comentarios) {
 
 // ---------------------------------------------------------------- tiempo
 
+/**
+ * Los comentarios de cada tramo de "Cuándo comentaron" (diciembre 2026): a
+ * cada tramo le suma `ns`, los números de los comentarios guardados (del
+ * público) cuya fecha cae en él, con la misma regla que commentTimeline (uno
+ * anterior a la publicación va al primero; uno posterior al último tramo, al
+ * último). La curva cuenta TODOS los traídos; `ns`, solo los que quedaron
+ * en el análisis: pueden ser menos que `n`. No toca la fila guardada.
+ */
+function conFranjas(cuando, comentarios) {
+  const desde = Date.parse(cuando.desde);
+  const unidad = Number(cuando.unidadHoras) * HORA;
+  const cantidad = cuando.tramos.length;
+  const ns = cuando.tramos.map(() => []);
+  if (Number.isFinite(desde) && unidad > 0 && cantidad > 0) {
+    for (const c of comentarios) {
+      const t = c.fecha ? Date.parse(c.fecha) : NaN;
+      if (!Number.isFinite(t) || !Number.isInteger(c.n)) continue;
+      const i = Math.min(cantidad - 1, Math.max(0, Math.floor((t - desde) / unidad)));
+      ns[i].push(c.n);
+    }
+  }
+  return { ...cuando, tramos: cuando.tramos.map((tr, i) => ({ ...tr, ns: ns[i].sort((a, b) => a - b) })) };
+}
+
 function tiempoDe(row, comentarios) {
   const fechas = comentarios
     .map((c) => (c.fecha ? Date.parse(c.fecha) : NaN))
@@ -193,7 +217,7 @@ function tiempoDe(row, comentarios) {
   const mitadHoras = Number.isFinite(desde) && fechas.length ? Math.max(0, (fechas[Math.ceil(fechas.length / 2) - 1] - desde) / HORA) : null;
   const ultimas24 = Number.isFinite(ref) ? fechas.filter((t) => t >= ref - 24 * HORA && t <= ref).length : null;
   return {
-    cuando,
+    cuando: cuando ? conFranjas(cuando, comentarios) : null,
     primeroMin,
     mitadHoras,
     picoHoras: cuando && cuando.pico ? cuando.pico.h : null,

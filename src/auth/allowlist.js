@@ -6,7 +6,9 @@
 //      del archivo le corta el acceso en el próximo pedido, ver gate.js)
 //   2) ALLOWED_EMAILS en el env (separados por coma)
 // Cada entrada es `email` o `email;rol`. Roles (ROLES): `lector` (ve todo,
-// no gasta ni escribe) y `operador` (todo). Sin rol, `lector`; un rol que no
+// no gasta ni escribe), `operador` (todo lo de siempre) y `admin` (lo del
+// operador y además "Revisar perfiles" del análisis, que gasta en Apify y
+// queda en pocas manos: diciembre 2026). Sin rol, `lector`; un rol que no
 // existe también vale `lector`, con un aviso en el log (una vez por proceso).
 // Si un correo aparece más de una vez con roles distintos, gana el más alto.
 // ==========================================================================
@@ -15,8 +17,8 @@ const fs = require('fs');
 const path = require('path');
 
 // De menor a mayor permiso. requireRole y el gate comparan por este orden.
-const ROLES = Object.freeze(['lector', 'operador']);
-const ROLE_RANK = Object.freeze({ lector: 1, operador: 2 });
+const ROLES = Object.freeze(['lector', 'operador', 'admin']);
+const ROLE_RANK = Object.freeze({ lector: 1, operador: 2, admin: 3 });
 const DEFAULT_ROLE = 'lector';
 
 // Avisos de rol desconocido ya dados: el archivo se relee en cada pedido y
@@ -109,7 +111,7 @@ function resolveRole(email, filePath = defaultFilePath()) {
 }
 
 /**
- * El rol del correo según el archivo y el env: 'lector' | 'operador', o null
+ * El rol del correo según el archivo y el env: 'lector' | 'operador' | 'admin', o null
  * si no está habilitado. Lee el archivo en cada llamada.
  */
 function getRole(email, filePath = defaultFilePath()) {

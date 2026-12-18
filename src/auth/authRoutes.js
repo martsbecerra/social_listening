@@ -110,7 +110,7 @@ function register(app, deps = {}) {
     if (!req.auth) {
       return res.status(401).json({ error: 'Tenés que iniciar sesión.' });
     }
-    // El rol (lector | operador) lo usa el frontend para mostrar o no los
+    // El rol (lector | operador | admin) lo usa el frontend para mostrar o no los
     // controles que gastan o escriben (public/js/sesion.js); quien decide es
     // el gate.
     return res.json({ email: req.auth.email, role: req.auth.role });

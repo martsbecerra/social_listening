@@ -66,6 +66,7 @@ const RUTAS_GASTO = Object.freeze([
   '/api/x/analyze',
   '/api/analyze',
   '/api/analyze/:id/confirmar',
+  '/api/analisis/:id/revisar-perfiles',
 ]);
 
 /**

@@ -125,5 +125,5 @@ test('en server.js y src/ toda ruta async usa rutaAsync', () => {
     }
   }
   assert.deepEqual(sueltas, []);
-  assert.equal(envueltas, 9, 'las 9 de hoy: 5 en server.js, 1 en analysisRoutes, 2 en reclamosRoutes y la del magic link');
+  assert.equal(envueltas, 10, 'las 10 de hoy: 5 en server.js, 2 en analysisRoutes (eliminar y revisar perfiles), 2 en reclamosRoutes y la del magic link');
 });

@@ -284,6 +284,24 @@ describe('las métricas de un análisis v2', () => {
   });
 });
 
+describe('las franjas de "Cuándo comentaron" (diciembre 2026)', () => {
+  test('cada tramo trae los números de sus comentarios, con la regla de commentTimeline', () => {
+    const cuando = { desde: en(0), unidadHoras: 6, tramos: [{ h: 0, n: 8 }, { h: 6, n: 12 }], pico: { indice: 1, h: 6, n: 12 }, conFecha: 20, total: 20 };
+    const v = buildAnalysisView(filaV2({ cuando }));
+    const [a, b] = v.tiempo.cuando.tramos;
+    // Los 8 del churrero (de 0,1 a 5 h) van al primero; el resto, al segundo (también lo posterior al último tramo).
+    assert.deepEqual(a.ns, [1, 2, 3, 4, 5, 6, 7, 8]);
+    const conFecha = v.comentarios.filter((c) => c.fecha && !c.deLaCuenta).map((c) => c.n);
+    assert.deepEqual([...a.ns, ...b.ns].sort((x, y) => x - y), conFecha.sort((x, y) => x - y));
+    assert.equal(a.n, 8, 'el conteo de la curva no cambia');
+  });
+
+  test('sin "desde" (una fila vieja) los tramos quedan con la lista vacía, sin tirar', () => {
+    const v = buildAnalysisView(filaV2());
+    assert.deepEqual(v.tiempo.cuando.tramos[0].ns, []);
+  });
+});
+
 describe('un análisis v1 (fase E) se sigue abriendo', () => {
   const fila = {
     id: 3,

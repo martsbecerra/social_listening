@@ -27,7 +27,7 @@ process.env.APP_BASE_URL = 'http://localhost'; // cookie sin "secure"
 process.env.ALLOWED_EMAILS = [
   'lector@test.local',
   'operador@test.local;operador',
-  'raro@test.local;admin',
+  'raro@test.local;superusuario',
   'doble@test.local;lector',
   'doble@test.local;operador',
 ].join(',');
@@ -254,12 +254,16 @@ describe('requireRole', () => {
     assert.deepEqual(correr(mw, { email: 'l', role: 'lector' }), { status: 403, body: FORBIDDEN_BODY, siguio: false });
     assert.equal(correr(mw, { email: 'o', role: 'operador' }).siguio, true);
     assert.equal(correr(mw, null).status, 401);
-    assert.equal(correr(mw, { email: 'x', role: 'admin' }).status, 403);
+    assert.equal(correr(mw, { email: 'x', role: 'superusuario' }).status, 403);
+    // admin (diciembre 2026) tiene todo lo del operador.
+    assert.equal(correr(mw, { email: 'a', role: 'admin' }).siguio, true);
+    assert.equal(correr(requireRole('admin'), { email: 'o', role: 'operador' }).status, 403);
     assert.equal(correr(requireRole('lector'), { email: 'l', role: 'lector' }).siguio, true);
   });
 
   test('un rol que no existe no se puede exigir ni alcanza', () => {
-    assert.throws(() => requireRole('admin'), /rol desconocido/);
+    assert.throws(() => requireRole('superusuario'), /rol desconocido/);
+    assert.equal(hasRole('operador', 'superusuario'), false);
     assert.equal(hasRole('operador', 'admin'), false);
     assert.equal(hasRole('constructor', 'lector'), false);
     assert.equal(hasRole('operador', 'lector'), true);
