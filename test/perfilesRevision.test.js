@@ -24,15 +24,38 @@ const analysisRoutes = require('../src/analysisRoutes');
 const { hasRole } = require('../src/auth/requireRole');
 
 describe('las señales de un perfil', () => {
-  test('dos señales o más: posible bot; una: dudosa; ninguna: normal', () => {
+  test('bot: tres señales o más, cuenta bot; dos, posible bot; una sola, normal', () => {
     const bot = pr.evaluarPerfil('user84729103', { existe: true, seguidores: 3, seguidos: 900, posteos: 0, conFoto: true, nombre: '', bio: '' });
-    assert.equal(bot.veredicto, 'posible_bot');
+    assert.equal(bot.veredicto, 'cuenta_bot');
     assert.ok(bot.senales.includes('0 publicaciones'));
     assert.ok(bot.senales.includes('3 seguidores'));
     assert.ok(bot.senales.includes('sigue a 900 y lo siguen 3'));
     assert.ok(bot.senales.includes('usuario con muchos números'));
-    assert.equal(pr.evaluarPerfil('marta.liniers', { existe: true, seguidores: 400, seguidos: 300, posteos: 0, conFoto: true, nombre: 'Marta' }).veredicto, 'dudosa');
+    assert.equal(pr.evaluarPerfil('marta.liniers', { existe: true, seguidores: 400, seguidos: 300, posteos: 0, conFoto: true, nombre: 'Marta' }).veredicto, 'normal');
+    assert.equal(pr.evaluarPerfil('marta.liniers', { existe: true, seguidores: 4, seguidos: 300, posteos: 0, conFoto: true, nombre: 'Marta' }).veredicto, 'posible_bot');
     assert.deepEqual(pr.evaluarPerfil('juan_caballito', { existe: true, seguidores: 400, seguidos: 300, posteos: 50, conFoto: true, nombre: 'Juan', bio: '' }), { veredicto: 'normal', senales: [] });
+  });
+
+  test('bot por lo que escribe: otro alfabeto y comentarios genéricos', () => {
+    const r = pr.evaluarPerfil('ivan.p', { existe: true, seguidores: 300, seguidos: 4000, posteos: 12, conFoto: true, nombre: 'Иван', bio: '' }, { comentarios: [{ texto: 'nice 🔥', tono: 'ruido' }] });
+    assert.equal(r.veredicto, 'cuenta_bot');
+    assert.deepEqual(r.senales, ['nombre o descripción en otro alfabeto', 'comentario genérico o que no tiene que ver con el posteo', 'sigue a 4000 y lo siguen 300']);
+  });
+
+  test('troll: negativo en castellano y al menos dos señales del perfil; criticar solo no alcanza', () => {
+    const critica = [{ texto: 'Sos un chorro, andate de una vez', tono: 'negativo', sobrePosteo: true, temaId: 1 }];
+    const vecino = { existe: true, seguidores: 300, seguidos: 400, posteos: 80, conFoto: true, nombre: 'Juan', bio: 'Caballito' };
+    assert.equal(pr.evaluarPerfil('juan', vecino, { comentarios: critica, publicaciones: 1 }).veredicto, 'normal', 'un vecino enojado no es troll');
+    const posible = pr.evaluarPerfil('juan', { ...vecino, posteos: 3, seguidores: 30 }, { comentarios: critica, publicaciones: 1 });
+    assert.deepEqual(posible, { veredicto: 'posible_troll', senales: ['comentario negativo en castellano', '3 publicaciones', '30 seguidores'] });
+    const cuenta = pr.evaluarPerfil('juan', { ...vecino, posteos: 3, seguidores: 30, conFoto: false }, { comentarios: critica, publicaciones: 5 });
+    assert.equal(cuenta.veredicto, 'cuenta_troll');
+    assert.ok(cuenta.senales.includes('comentó en 5 publicaciones analizadas'));
+    // Pocos seguidores para los que sigue y sin foto (decisión del dueño): posible troll.
+    const raro = pr.evaluarPerfil('juan', { ...vecino, seguidores: 120, seguidos: 900, conFoto: false }, { comentarios: critica, publicaciones: 1 });
+    assert.deepEqual(raro, { veredicto: 'posible_troll', senales: ['comentario negativo en castellano', 'sin foto de perfil', 'sigue a 900 y lo siguen 120'] });
+    // Positivo, con el mismo perfil: no es troll.
+    assert.equal(pr.evaluarPerfil('juan', { ...vecino, posteos: 3, seguidores: 30, conFoto: false }, { comentarios: [{ texto: 'Muy bien la obra de la plaza', tono: 'positivo', sobrePosteo: true, temaId: 1 }], publicaciones: 5 }).veredicto, 'normal');
   });
 
   test('una verificada nunca es posible bot; una que no vino, no existe', () => {
@@ -135,15 +158,22 @@ describe('la ruta', { concurrency: false }, () => {
   test('confirmado: consulta, guarda y la vista lo trae; la segunda vez no se paga', async () => {
     const j = await (await revisar({ franja: 1, confirmar: true })).json();
     assert.deepEqual(pedidas.sort(), ['marta.liniers', 'user84729103', 'user84729177']);
-    assert.equal(j.perfiles.user84729103.veredicto, 'posible_bot');
+    assert.equal(j.perfiles.user84729103.veredicto, 'cuenta_bot');
     assert.equal(j.perfiles['marta.liniers'].veredicto, 'normal');
+    assert.equal(j.franjaResumen.cuentas, 3);
+    assert.equal(j.franjaResumen.revisadas, 3);
+    assert.equal(j.franjaResumen.veredictos.cuenta_bot, 2);
     const otra = await (await revisar({ franja: 1 })).json();
     assert.equal(otra.yaRevisadas, 3);
     assert.equal(otra.aConsultar, 0);
     assert.equal(otra.usd, 0);
     const a = await (await fetch(`${base}/api/analisis/${id}?plataforma=instagram`)).json();
-    assert.equal(a.vista.perfiles.user84729177.veredicto, 'posible_bot');
+    assert.equal(a.vista.perfiles.user84729177.veredicto, 'cuenta_bot');
     assert.equal(a.vista.perfiles.vecino1, undefined, 'el de otra franja no se revisó');
+    assert.deepEqual(a.vista.tiempo.cuando.tramos[1].perfiles, j.franjaResumen, 'la vista trae lo revisado de cada franja');
+    assert.equal(a.vista.tiempo.cuando.tramos[0].perfiles.revisadas, 0);
+    assert.equal(db.countPublicacionesPorUsuario('instagram', ['USER84729103', 'nadie']).get('user84729103'), 1);
+    assert.equal(db.countPublicacionesPorUsuario('instagram', ['nadie']).size, 0);
   });
 
   test('una franja que no existe: 400', async () => {

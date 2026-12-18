@@ -2183,11 +2183,25 @@ públicas). La F va en dos PR: F1 (modelo y servidor, tag `v4-fase-f1`) y F2
   `confirmar` solo dice cuántas cuentas y el costo; con él, consulta en
   lotes de 10 por `instagram.fetchProfileFacts` (SIEMPRE el oficial,
   `resultsType: 'details'`, 0,0023 por perfil, fase `perfiles`), tope 200
-  por revisión, una a la vez por análisis (409). Las señales y el veredicto
-  (`posible_bot` | `dudosa` | `normal` | `no_existe`) salen de
-  `src/perfilesRevision.js` (puro); se guardan en `perfiles_revisados` y lo
-  revisado en 30 días no se paga de nuevo. `vista.perfiles` (en
-  `analysisRoutes.vistaDe`) trae el veredicto de quienes comentaron. Los
+  por revisión, una a la vez por análisis (409). Se guardan los datos del
+  perfil en `perfiles_revisados` (lo revisado en 30 días no se paga de
+  nuevo) y el veredicto se calcula AL LEER (`perfilesDeVista`) con
+  `perfilesRevision.evaluarPerfil(usuario, datos, { comentarios,
+  publicaciones })`: `cuenta_bot` | `posible_bot` | `cuenta_troll` |
+  `posible_troll` | `normal` | `no_existe` (decisión del dueño, 18/12/2026).
+  Bot: otro alfabeto, comentarios genéricos o fuera del posteo (tono
+  `ruido`), sigue a muchos y lo siguen pocos, 0 publicaciones, menos de 10
+  seguidores, usuario con muchos números, sin nombre ni descripción, sin
+  foto (3 o más, cuenta; 2, posible). Troll: comentarios negativos en
+  castellano (el tono que ya puso el modelo, sin gasto nuevo) Y señales del
+  perfil: menos de 10 publicaciones, sin foto, menos de 50 seguidores (o pocos
+  para los que sigue: sigue a 100 o más y lo siguen menos de un tercio), comentó
+  en 3 o más publicaciones analizadas (`db.countPublicacionesPorUsuario`);
+  3 o más, cuenta; 2, posible. Criticar solo nunca es troll. Cambiar una
+  regla vale para todo lo ya revisado sin pagar de nuevo. Cada tramo trae
+  `perfiles` (`resumenFranja`: cuentas, revisadas y cuántas de cada
+  veredicto), el renglón fijo de la franja; la lista de comentarios suma los
+  filtros "Bots" y "Trolls", que aparecen solo si hay alguno. Los
   tests stubean `instagram.fetchProfileFacts`. Alto parejo: `.an-2` va con
   `align-items: stretch`; en `.an-2b` manda el gráfico y `anaFitAsks` corta
   los pedidos a su alto con "Ver N más".
@@ -2198,7 +2212,18 @@ públicas). La F va en dos PR: F1 (modelo y servidor, tag `v4-fase-f1`) y F2
   publicación cuenta en el primer tramo; pico = el de más (el primero si
   empatan). Si no, `cuando` es null y la pantalla muestra el bloque con lo
   que haya (el primer comentario, el 50 %, las últimas 24 h) y por qué no
-  hay curva.
+  hay curva. Desde el 18/12/2026 los tramos arrancan en hora redonda de
+  Argentina (UTC-3 fija: por hora en punto; de a 6 h a las 0, 6, 12 y 18;
+  por día a la medianoche), desde `cuando.inicio`, que puede ser anterior a
+  la publicación; uno guardado antes no lo tiene y sus tramos arrancan en
+  `desde` (la pantalla dice "11:30 a 12:30 h"). `h` sigue siendo las horas
+  desde la publicación, redondeadas. `tiempo.segundoPico`
+  (`commentTimeline.segundoPico`, al leer: otro máximo local con 5 o más,
+  el 40 % del pico y un valle de no más del 60 % en el medio). La pantalla
+  (opción A del dueño) pone el eje en hora del reloj ("14:00", "02:00
+  (jue)", por día "jue 19/12"), la línea "publicada 08:30", el chip
+  "Publicada", y el pico y el segundo pico como "11 a 12 h (+3 h)"
+  (`anaTramoRango`, `anaTramoTick`, `anaReloj`).
 - **Foto**: la del Monitoreo si la publicación ya la tiene guardada; si no,
   `postImages.savePostImage` con el link de la corrida de la publicación
   (mismo archivo `data/media/instagram/<id>_*.jpg`; si el posteo está en

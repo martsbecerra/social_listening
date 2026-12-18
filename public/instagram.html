@@ -542,8 +542,9 @@
               <div class="an-franja-h">
                 <h3 id="anaFranjaTit" tabindex="-1"></h3>
                 <button type="button" class="x" id="anaFranjaX" aria-label="Cerrar la franja">✕</button>
-                <button type="button" class="btn sm solo-admin" id="anaPerfBtn" data-tip="Mira el perfil de cada cuenta de la franja (seguidores, publicaciones, foto) y marca las que parecen bots. Antes de gastar muestra el costo.">Revisar perfiles</button>
+                <button type="button" class="btn sm solo-admin" id="anaPerfBtn" data-tip="Mira el perfil de cada cuenta de la franja (seguidores, publicaciones, foto) y, con lo que escribió, marca las que parecen bots o trolls. Antes de gastar muestra el costo.">Revisar perfiles</button>
               </div>
+              <p class="an-perf-res" id="anaPerfRes" hidden></p>
               <div class="an-perf" id="anaPerf" role="status" hidden></div>
               <div class="an-franja-list" id="anaFranjaList"></div>
               <button type="button" class="an-more" id="anaFranjaMore" hidden></button>
@@ -623,6 +624,8 @@
                 <button type="button" data-f="q" aria-pressed="false">Preguntas</button>
                 <button type="button" data-f="resp" aria-pressed="false">Respuestas</button>
                 <button type="button" data-f="ver" aria-pressed="false">Verificados</button>
+                <button type="button" data-f="bot" aria-pressed="false" hidden data-tip="Las cuentas marcadas como cuenta bot o posible bot en Revisar perfiles.">Bots</button>
+                <button type="button" data-f="troll" aria-pressed="false" hidden data-tip="Las cuentas marcadas como cuenta troll o posible troll en Revisar perfiles.">Trolls</button>
                 <button type="button" data-f="all" aria-pressed="false">Todos</button>
               </div>
             </div>

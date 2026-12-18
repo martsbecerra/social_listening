@@ -5352,6 +5352,22 @@ svg.line {
   font: 400 9.5px var(--mono);
   fill: var(--glow-text);
 }
+.ana4 .tl-pub line {
+  stroke: var(--c2);
+  stroke-dasharray: 2 4;
+}
+.ana4 .tl-pub text {
+  font: 400 9.5px var(--mono);
+  fill: var(--c2-text);
+}
+/* Los rótulos de adentro del gráfico se leen aunque los cruce una línea. */
+.ana4 .tl-pub text,
+.ana4 .tl-half text {
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
 .ana4 .tl-peak line {
   stroke: var(--neg);
   stroke-dasharray: 3 3;
@@ -10217,9 +10233,19 @@ dialog.pd::backdrop {
   border-color: var(--c2);
   background: color-mix(in oklab, var(--c2) 12%, transparent);
 }
-.ana4 .cmt .w .pf.dud {
+.ana4 .cmt .w .pf.bot-p {
   color: var(--warn-ink);
   border-color: var(--warn-ink);
+}
+.ana4 .cmt .w .pf.trl {
+  color: var(--neg-text);
+  border-color: var(--neg);
+  background: color-mix(in oklab, var(--neg) 12%, transparent);
+}
+.ana4 .cmt .w .pf.trl-p {
+  color: var(--neg-text);
+  border-color: var(--neg);
+  border-style: dashed;
 }
 .ana4 .cmt .w .pf.okp {
   color: var(--pos-text);
@@ -10227,5 +10253,16 @@ dialog.pd::backdrop {
 }
 /* Revisar perfiles: solo admin (public/js/sesion.js marca data-admin). */
 html:not([data-admin]) .solo-admin {
+  display: none !important;
+}
+
+/* Lo ya revisado de la franja y los filtros Bots / Trolls (diciembre 2026). */
+.ana4 .an-perf-res {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--fg2);
+}
+.ana4 .an-perf-res[hidden],
+.ana4 .seg button[hidden] {
   display: none !important;
 }

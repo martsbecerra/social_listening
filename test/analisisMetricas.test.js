@@ -296,6 +296,25 @@ describe('las franjas de "Cuándo comentaron" (diciembre 2026)', () => {
     assert.equal(a.n, 8, 'el conteo de la curva no cambia');
   });
 
+  test('con "inicio" (hora redonda) los tramos arrancan ahí, no en la publicación', () => {
+    // El primer tramo empieza 3 h antes: lo que llegó hasta las 3 h va al segundo.
+    const cuando = { desde: en(0), inicio: en(-3), unidadHoras: 6, tramos: [{ h: 0, n: 0 }, { h: 3, n: 0 }, { h: 9, n: 0 }], pico: { indice: 1, h: 3, n: 0 }, conFecha: 20, total: 20 };
+    const v = buildAnalysisView(filaV2({ cuando }));
+    const todos = v.tiempo.cuando.tramos.flatMap((t) => t.ns);
+    for (const n of v.tiempo.cuando.tramos[0].ns) {
+      const c = v.comentarios.find((x) => x.n === n);
+      assert.ok(Date.parse(c.fecha) < Date.parse(en(3)), 'el primer tramo termina a las 3 h');
+    }
+    assert.equal(new Set(todos).size, todos.length);
+    assert.ok(v.tiempo.cuando.tramos[0].ns.length > 0 && v.tiempo.cuando.tramos[1].ns.length > 0);
+  });
+
+  test('el segundo pico sale al leer, también en uno guardado antes', () => {
+    const tramos = [3, 9, 22, 41, 35, 18, 12, 9, 14, 26, 31, 20, 11].map((n, i) => ({ h: i, n }));
+    const v = buildAnalysisView(filaV2({ cuando: { desde: en(0), unidadHoras: 1, tramos, pico: { indice: 3, h: 3, n: 41 }, conFecha: 251, total: 251 } }));
+    assert.deepEqual(v.tiempo.segundoPico, { indice: 10, h: 10, n: 31 });
+  });
+
   test('sin "desde" (una fila vieja) los tramos quedan con la lista vacía, sin tirar', () => {
     const v = buildAnalysisView(filaV2());
     assert.deepEqual(v.tiempo.cuando.tramos[0].ns, []);

@@ -40,7 +40,7 @@ const progress = require('../src/analysisProgress');
 const analysisJob = require('../src/analysisJob');
 const analysisRoutes = require('../src/analysisRoutes');
 const figurasRoutes = require('../src/figurasRoutes');
-const { buildCommentTimeline } = require('../src/commentTimeline');
+const { buildCommentTimeline, segundoPico } = require('../src/commentTimeline');
 const { createAuthGate } = require('../src/auth/gate');
 const { setSessionCookie } = require('../src/auth/session');
 const { apifySimulado } = require('./helpers/apifySimulado');
@@ -195,11 +195,36 @@ describe('Cuándo comentaron', () => {
     const seis = buildCommentTimeline({ postedAt: POSTED_AT, comments: con([-1, 1, 2, 7, 8, 13, 50, 60, 70, 100]) });
     assert.equal(seis.unidadHoras, 6);
     assert.equal(seis.tramos[0].n, 3);
-    assert.equal(seis.tramos[1].h, 6);
+    // Los tramos de a 6 h arrancan a las 0, 6, 12 y 18 de Argentina: la
+    // publicación (9:00) cae en el de 6 a 12 y el segundo empieza 3 h después.
+    assert.equal(seis.inicio, '2026-10-20T09:00:00.000Z');
+    assert.equal(seis.tramos[1].h, 3);
     const dias = buildCommentTimeline({ postedAt: POSTED_AT, comments: con([1, 2, 3, 4, 5, 6, 7, 8, 30, 240]) });
     assert.equal(dias.unidadHoras, 24);
     assert.equal(dias.tramos.length, 11);
     assert.deepEqual(dias.pico, { indice: 0, h: 0, n: 8 });
+    assert.equal(dias.inicio, '2026-10-20T03:00:00.000Z', 'por día, desde la medianoche de Argentina');
+  });
+
+  test('por hora, en hora redonda de Argentina: una publicación de las 8:30 arranca a las 8:00', () => {
+    const pub = '2026-10-20T11:30:00.000Z'; // 8:30 en Argentina
+    const enMin = (mins) => mins.map((m) => ({ timestamp: new Date(Date.parse(pub) + m * 60000).toISOString() }));
+    const t = buildCommentTimeline({ postedAt: pub, comments: enMin([10, 20, 29, 31, 40, 90, 150, 151, 152, 153]) });
+    assert.equal(t.inicio, '2026-10-20T11:00:00.000Z');
+    assert.equal(t.desde, pub);
+    // 8 a 9: +10, +20, +29; 9 a 10: +31, +40, +90; 10 a 11: +150…
+    assert.deepEqual(t.tramos.map((x) => x.n), [3, 2, 1, 4]);
+    assert.deepEqual(t.tramos.map((x) => x.h), [0, 1, 2, 3]);
+    assert.deepEqual(t.pico, { indice: 3, h: 3, n: 4 });
+  });
+
+  test('segundo pico: otro máximo con un valle en el medio', () => {
+    const tr = (ns) => ns.map((n, i) => ({ h: i, n }));
+    assert.deepEqual(segundoPico(tr([3, 9, 22, 41, 35, 18, 12, 9, 14, 26, 31, 20, 11]), 3), { indice: 10, h: 10, n: 31 });
+    assert.equal(segundoPico(tr([3, 9, 22, 41, 35, 30, 28, 25]), 3), null, 'sin valle no hay segundo pico');
+    assert.equal(segundoPico(tr([40, 2, 1, 4, 2]), 0), null, 'muy chico al lado del pico');
+    assert.equal(segundoPico(tr([20, 1, 1, 1, 6, 1]), 0), null, 'menos del 40 % del pico');
+    assert.equal(segundoPico([], 0), null);
   });
 });
 

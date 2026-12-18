@@ -33,12 +33,16 @@ let anaFranja = null; // el índice del tramo elegido, o null
 let anaAsksOpen = false; // "Pedidos y preguntas" desplegado entero
 let anaPerfEstado = null; // la revisión de perfiles de la franja: { fase, ... }
 let anaPerfSeq = 0; // descarta respuestas de otra franja o de otro análisis
+// Las marcas de "Revisar perfiles" (el veredicto lo calcula el servidor al leer).
 const ANA_PERFIL = {
-  posible_bot: { cls: 'bot', label: 'posible bot' },
-  dudosa: { cls: 'dud', label: 'dudosa' },
-  no_existe: { cls: 'bot', label: 'ya no existe' },
-  normal: { cls: 'okp', label: 'perfil normal' },
+  cuenta_bot: { cls: 'bot', label: 'cuenta bot', varios: 'cuentas bot' },
+  posible_bot: { cls: 'bot-p', label: 'posible bot', varios: 'posibles bots' },
+  cuenta_troll: { cls: 'trl', label: 'cuenta troll', varios: 'cuentas troll' },
+  posible_troll: { cls: 'trl-p', label: 'posible troll', varios: 'posibles trolls' },
+  no_existe: { cls: 'bot-p', label: 'ya no existe', varios: 'ya no existen' },
+  normal: { cls: 'okp', label: 'perfil normal', varios: 'normales' },
 };
+const ANA_PERFIL_ORDEN = ['cuenta_bot', 'posible_bot', 'cuenta_troll', 'posible_troll', 'no_existe', 'normal'];
 
 const ANA_TONO = {
   positivo: { bar: 'bg-pos', text: 'sent-pos', label: 'Positivo' },
@@ -121,6 +125,7 @@ const anaB = {
   franjaMore: document.getElementById('anaFranjaMore'),
   perfBtn: document.getElementById('anaPerfBtn'),
   perf: document.getElementById('anaPerf'),
+  perfRes: document.getElementById('anaPerfRes'),
   top: document.getElementById('anaTop'),
   topNote: document.getElementById('anaTopNote'),
   topSeg: document.getElementById('anaTopSeg'),
@@ -1003,16 +1008,44 @@ function anaRenderHist() {
 
 // ---------------------------------------------------------------- cuándo comentaron
 
-function anaHourLabel(h) {
-  if (h === 0) return 'publicación';
-  if (h >= 48 && h % 24 === 0) return `+${h / 24} d`;
-  return `+${h} h`;
+// --- La hora del reloj (Argentina, UTC-3 fija, como los tramos del servidor) ---
+const ANA_DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const ANA_HORA_MS = 3600 * 1000;
+
+function anaReloj(ms) {
+  const d = new Date(ms - 3 * ANA_HORA_MS);
+  const dos = (n) => String(n).padStart(2, '0');
+  return { dia: ANA_DIAS[d.getUTCDay()], dm: `${dos(d.getUTCDate())}/${dos(d.getUTCMonth() + 1)}`, h: d.getUTCHours(), mm: dos(d.getUTCMinutes()), hhmm: `${dos(d.getUTCHours())}:${dos(d.getUTCMinutes())}` };
 }
 
-// El tramo del pico, para leer: "la primera hora", "+5 h"…
-function anaPeakLabel(h, unidadHoras) {
-  if (h === 0) return unidadHoras === 24 ? 'el primer día' : unidadHoras === 6 ? 'las primeras 6 h' : 'la primera hora';
-  return anaHourLabel(h);
+// Dónde arranca el tramo i: en `inicio` (hora redonda) o, en un análisis
+// guardado antes de diciembre 2026, en la publicación.
+function anaTramoMs(c, i) {
+  return Date.parse(c.inicio || c.desde) + i * c.unidadHoras * ANA_HORA_MS;
+}
+
+// El tramo i en hora del reloj: "11 a 12 h", "jue 19/12, 18 a 24 h", "jue 19/12".
+// El día va solo si no es el de la publicación.
+function anaTramoRango(c, i) {
+  const s = anaReloj(anaTramoMs(c, i));
+  const pub = anaReloj(Date.parse(c.desde));
+  if (c.unidadHoras === 24) return `${s.dia} ${s.dm}`;
+  const e = anaReloj(anaTramoMs(c, i + 1));
+  const hora = (r, fin) => (r.mm === '00' ? String(fin && r.h === 0 ? 24 : r.h) : `${r.h}:${r.mm}`);
+  const rango = `${hora(s)} a ${hora(e, true)} h`;
+  return s.dm === pub.dm ? rango : `${s.dia} ${s.dm}, ${rango}`;
+}
+
+// Las marcas del eje: "08:00", "02:00 (jue)"; por día, "jue 19/12".
+function anaTramoTick(c, i) {
+  const s = anaReloj(anaTramoMs(c, i));
+  if (c.unidadHoras === 24) return `${s.dia} ${s.dm}`;
+  return s.dm === anaReloj(Date.parse(c.desde)).dm ? s.hhmm : `${s.hhmm} (${s.dia})`;
+}
+
+// Cuánto después de la publicación: "al publicar", "+3 h", "+2 d".
+function anaTramoRel(h) {
+  return h === 0 ? 'al publicar' : anaHh(h);
 }
 
 function anaChip(pre, valor, { vivo = false } = {}) {
@@ -1032,12 +1065,18 @@ function anaRenderWhen() {
   const c = t && t.cuando;
   // Los chips: primer comentario, el 50 %, el pico y las últimas 24 h.
   const chips = [];
+  if (v && v.postedAt && Number.isFinite(Date.parse(v.postedAt))) {
+    const p = anaReloj(Date.parse(v.postedAt));
+    chips.push(anaChip('Publicada ', `${p.dia} ${p.dm} · ${p.hhmm}`));
+  }
   if (t) {
     if (t.primeroMin !== null) {
       chips.push(t.primeroMin < 1 ? anaChip('Primer comentario ', 'en el primer minuto') : anaChip('Primer comentario ', t.primeroMin < 60 ? `+${t.primeroMin} min` : anaHh(t.primeroMin / 60)));
     }
     if (t.mitadHoras !== null) chips.push(anaChip('El 50 % llegó en ', t.mitadHoras < 1 ? `${Math.max(1, Math.round(t.mitadHoras * 60))} min` : `${ANA_DEC.format(Math.round(t.mitadHoras * 10) / 10)} h`));
-    if (t.picoHoras !== null && c) chips.push(anaChip('Pico ', anaPeakLabel(t.picoHoras, c.unidadHoras)));
+    // El pico y el segundo, en hora del reloj y cuánto después de publicar.
+    if (c && c.pico && c.tramos[c.pico.indice]) chips.push(anaChip('Pico ', `${anaTramoRango(c, c.pico.indice)} (${anaTramoRel(c.pico.h)})`));
+    if (c && t.segundoPico && c.tramos[t.segundoPico.indice]) chips.push(anaChip('Segundo pico ', `${anaTramoRango(c, t.segundoPico.indice)} (${anaTramoRel(t.segundoPico.h)})`));
     if (t.ultimas24 !== null) {
       const ch = anaChip('Últimas 24 h: ', formatCount(t.ultimas24), { vivo: t.ultimas24 > 0 });
       ch.append(t.ultimas24 > 0 ? ' · sigue vivo' : ' · conversación cerrada');
@@ -1055,7 +1094,7 @@ function anaRenderWhen() {
     return;
   }
   const unidad = { 1: 'por hora', 6: 'cada 6 horas', 24: 'por día' }[c.unidadHoras] || 'por tramo';
-  anaB.whenHint.textContent = `comentarios ${unidad} desde la publicación`;
+  anaB.whenHint.textContent = `comentarios ${unidad}, en hora de Argentina`;
   anaB.whenNote.textContent = `${formatCount(c.conFecha)} de ${formatCount(c.total)} comentarios traídos tienen fecha.`;
 
   // Al ancho real de la tarjeta: el texto no se estira. Con la solapa
@@ -1081,7 +1120,12 @@ function anaRenderWhen() {
   const pico = c.pico || { indice: 0, h: 0, n: data[0] };
 
   const svg = anaSvg('svg', { class: 'tl', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img' });
-  svg.setAttribute('aria-label', `Comentarios ${unidad} desde la publicación. Pico: ${anaPeakLabel(pico.h, c.unidadHoras)}, ${anaPlural(pico.n, 'comentario', 'comentarios')}.`);
+  const picoTxt = `${anaTramoRango(c, pico.indice)} (${anaTramoRel(pico.h)})`;
+  svg.setAttribute('aria-label', `Comentarios ${unidad}, en hora de Argentina. Pico: ${picoTxt}, ${anaPlural(pico.n, 'comentario', 'comentarios')}.`);
+  // Una hora del reloj → su lugar en el eje (los puntos van al comienzo de cada tramo).
+  const inicioMs = anaTramoMs(c, 0);
+  const unidadMs = c.unidadHoras * ANA_HORA_MS;
+  const xDe = (ms) => (n === 1 ? L : L + (Math.min(n - 1, Math.max(0, (ms - inicioMs) / unidadMs)) / (n - 1)) * (W - L - R));
   const defs = anaSvg('defs');
   const grad = anaSvg('linearGradient', { id: 'anaTlGrad', x1: 0, x2: 0, y1: 0, y2: 1 });
   grad.append(anaSvg('stop', { offset: 0, 'stop-color': 'var(--accent)', 'stop-opacity': 0.45 }), anaSvg('stop', { offset: 1, 'stop-color': 'var(--accent)', 'stop-opacity': 0 }));
@@ -1108,17 +1152,28 @@ function anaRenderWhen() {
   const ticks = [...new Set(cortes.map((k) => Math.round(k * (n - 1))))];
   for (const i of ticks) {
     const label = anaSvg('text', { x: x(i), y: H - 8, 'text-anchor': i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle', class: 'tl-txt' });
-    label.textContent = anaHourLabel(c.tramos[i].h);
+    label.textContent = anaTramoTick(c, i);
     svg.append(label);
+  }
+
+  // Dónde se publicó: una línea punteada y la hora, abajo (el pico va arriba).
+  const pubMs = Date.parse(c.desde);
+  if (Number.isFinite(pubMs)) {
+    const pxPub = xDe(pubMs);
+    const pub = anaSvg('g', { class: 'tl-pub' });
+    pub.append(anaSvg('line', { x1: pxPub, x2: pxPub, y1: T - 6, y2: H - B }));
+    const pt = anaSvg('text', { x: pxPub + 5, y: H - B - 6 });
+    pt.textContent = `publicada ${anaReloj(pubMs).hhmm}`;
+    pub.append(pt);
+    svg.append(pub);
   }
 
   // El 50 %: a qué altura de la curva llegó la mitad de los comentarios.
   if (t.mitadHoras !== null && n > 1) {
-    const idx = Math.min(n - 1, t.mitadHoras / c.unidadHoras);
-    const hx = L + (idx / (n - 1)) * (W - L - R);
+    const hx = xDe(Date.parse(c.desde) + t.mitadHoras * ANA_HORA_MS);
     const half = anaSvg('g', { class: 'tl-half' });
     half.append(anaSvg('line', { x1: hx, x2: hx, y1: T + 4, y2: H - B }));
-    const ht = anaSvg('text', { x: hx + 5, y: H - B - 6 });
+    const ht = anaSvg('text', { x: hx + 5, y: H - B - 22 });
     ht.textContent = '50 % de los comentarios';
     half.append(ht);
     svg.append(half);
@@ -1141,7 +1196,7 @@ function anaRenderWhen() {
   marca.append(anaSvg('circle', { cx: px, cy: y(data[pico.indice]), r: 4 }));
   const cerca = px > W - 170;
   const txt = anaSvg('text', { x: cerca ? px - 6 : px + 6, y: T - 10, 'text-anchor': cerca ? 'end' : 'start', class: 'tl-peak-txt' });
-  txt.textContent = `pico: ${anaPeakLabel(pico.h, c.unidadHoras)} · ${anaPlural(pico.n, 'comentario', 'comentarios')}`;
+  txt.textContent = `pico: ${picoTxt} · ${anaPlural(pico.n, 'comentario', 'comentarios')}`;
   marca.append(txt);
   svg.append(marca);
 
@@ -1152,8 +1207,8 @@ function anaRenderWhen() {
     const x1 = Math.min(W - R, x(i) + ancho / 2);
     const r = anaSvg('rect', { x: x0, y: T, width: Math.max(1, x1 - x0), height: H - T - B, class: 'tl-hit' });
     // El primer tramo, como lo dice el pico: "La primera hora", "Las primeras 6 h", "El primer día".
-    r.dataset.tipTitle = c.tramos[i].h === 0 ? anaPeakLabel(0, c.unidadHoras).replace(/^./, (l) => l.toUpperCase()) : anaHourLabel(c.tramos[i].h);
-    r.dataset.tip = `${anaPlural(val, 'comentario', 'comentarios')} · un clic los muestra`;
+    r.dataset.tipTitle = anaTramoRango(c, i);
+    r.dataset.tip = `${c.tramos[i].h === 0 ? 'Donde se publicó' : `${anaTramoRel(c.tramos[i].h)} desde la publicación`} · ${anaPlural(val, 'comentario', 'comentarios')}\nUn clic los muestra`;
     // Un clic (o Enter) abre los comentarios de la franja debajo del gráfico.
     if (i === anaFranja) r.classList.add('on');
     r.setAttribute('tabindex', '0');
@@ -1216,7 +1271,7 @@ function anaTramos() {
 
 function anaFranjaTitulo(c, i) {
   const t = c.tramos[i];
-  return t.h === 0 ? anaPeakLabel(0, c.unidadHoras).replace(/^./, (l) => l.toUpperCase()) : `Franja ${anaHourLabel(t.h)}`;
+  return `Franja ${anaTramoRango(c, i)} (${anaTramoRel(t.h)})`;
 }
 
 /** El link al perfil de Instagram de un usuario (o el nombre solo, si no tiene forma de usuario). */
@@ -1239,7 +1294,9 @@ function anaPerfilDe(usuario) {
 
 function anaPerfilChip(pf) {
   const def = ANA_PERFIL[pf.veredicto] || ANA_PERFIL.normal;
-  const chip = anaEl('span', `pf ${def.cls}`, pf.senales && pf.senales.length && pf.veredicto !== 'normal' ? `${def.label} · ${pf.senales.slice(0, 3).join(', ')}` : def.label);
+  // En la marca, el grado y hasta dos señales del perfil (lo de cómo escribe va en el tooltip).
+  const delPerfil = (pf.senales || []).filter((x) => !/^comentarios? negativos? en castellano$/.test(x));
+  const chip = anaEl('span', `pf ${def.cls}`, delPerfil.length && pf.veredicto !== 'normal' ? `${def.label} · ${delPerfil.slice(0, 2).join(', ')}` : def.label);
   const cuando = pf.revisadoAt ? new Date(pf.revisadoAt) : null;
   chip.dataset.tipTitle = 'Revisión del perfil';
   chip.dataset.tip = `${(pf.senales || []).join('\n') || 'Sin señales de bot.'}${cuando && !Number.isNaN(cuando.getTime()) ? `\nRevisado el ${cuando.toLocaleDateString('es-AR')}` : ''}\nSon señales, no una prueba: mirá el perfil.`;
@@ -1279,6 +1336,7 @@ function anaRenderFranja() {
   anaB.franjaMore.hidden = !(lista.length > ANA_FRANJA_VER);
   anaB.franjaMore.textContent = `Ver los ${formatCount(lista.length)} en la lista de comentarios ↓`;
   anaB.perfBtn.disabled = !lista.length || Boolean(anaPerfEstado && anaPerfEstado.fase === 'revisando');
+  anaRenderPerfResumen(t.perfiles);
   anaRenderPerf();
   anaFitAsks();
 }
@@ -1298,6 +1356,23 @@ anaB.franjaMore.addEventListener('click', () => {
   anaSelCambio();
   anaB.cmtsTitle.closest('.card').scrollIntoView({ behavior: anaReducedMotion() ? 'auto' : 'smooth', block: 'start' });
 });
+
+// El renglón fijo de lo ya revisado en la franja (lo cuenta el servidor):
+// "40 de 44 cuentas revisadas · 3 cuentas bot · 2 posibles trolls".
+function anaResumenTexto(r) {
+  if (!r || !r.revisadas) return '';
+  const partes = ANA_PERFIL_ORDEN.filter((k) => k !== 'normal' && r.veredictos && r.veredictos[k] > 0).map((k) => {
+    const n = r.veredictos[k];
+    return `${formatCount(n)} ${n === 1 ? ANA_PERFIL[k].label : ANA_PERFIL[k].varios}`;
+  });
+  return `${formatCount(r.revisadas)} de ${anaPlural(r.cuentas, 'cuenta revisada', 'cuentas revisadas')}${partes.length ? ` · ${partes.join(' · ')}` : ' · ninguna parece bot ni troll'}`;
+}
+
+function anaRenderPerfResumen(r) {
+  const texto = anaResumenTexto(r);
+  anaB.perfRes.hidden = !texto;
+  anaB.perfRes.textContent = texto;
+}
 
 // --- Revisar perfiles (solo admin; el servidor lo vuelve a exigir) -------
 
@@ -1341,10 +1416,7 @@ function anaRenderPerf() {
   }
   if (e.fase === 'listo') {
     const r = e.r;
-    const vals = Object.values(r.perfiles || {});
-    const bots = vals.filter((p) => p.veredicto === 'posible_bot' || p.veredicto === 'no_existe').length;
-    const dud = vals.filter((p) => p.veredicto === 'dudosa').length;
-    partes.push(anaEl('p', '', `Listo: ${anaPlural(vals.length, 'cuenta revisada', 'cuentas revisadas')} · ${anaPlural(bots, 'posible bot', 'posibles bots')} · ${anaPlural(dud, 'dudosa', 'dudosas')}${r.fallaron ? ` · ${formatCount(r.fallaron)} sin respuesta de Apify` : ''}.`));
+    partes.push(anaEl('p', '', `Listo. Las marcas quedan guardadas y se ven en cada comentario.${r.fallaron ? ` ${anaPlural(r.fallaron, 'cuenta quedó', 'cuentas quedaron')} sin respuesta de Apify.` : ''}`));
   }
   anaB.perf.replaceChildren(...partes);
 }
@@ -1369,13 +1441,17 @@ async function anaPerfConfirmar() {
   if (!anaShown || anaFranja === null || !anaPerfEstado || anaPerfEstado.fase !== 'costo') return;
   const seq = ++anaPerfSeq;
   const id = anaShown.id;
+  const franja = anaFranja;
   anaPerfEstado = { fase: 'revisando', r: anaPerfEstado.r };
   anaRenderFranja();
   try {
-    const r = await anaApi(anaPerfUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ franja: anaFranja, confirmar: true }) });
+    const r = await anaApi(anaPerfUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ franja, confirmar: true }) });
     // Las marcas quedan en la vista aunque la persona ya haya cambiado de franja.
     if (anaShown && anaShown.id === id && anaShown.vista) {
       anaShown.vista.perfiles = { ...(anaShown.vista.perfiles || {}), ...(r.perfiles || {}) };
+      const c = anaTramos();
+      if (c && c.tramos[franja] && r.franjaResumen) c.tramos[franja].perfiles = r.franjaResumen;
+      anaRenderSeg();
       anaRenderCmts();
     }
     if (seq !== anaPerfSeq) return;
@@ -1979,9 +2055,23 @@ const ANA_SEG_NA = {
   resp: { label: 'Respuestas', tip: 'las respuestas se traen desde los análisis nuevos' },
 };
 
+// ¿La cuenta quedó marcada como bot (cuenta o posible) o como troll?
+function anaEsSospechoso(usuario, tipo) {
+  const pf = anaPerfilDe(usuario);
+  return Boolean(pf && (pf.veredicto === `cuenta_${tipo}` || pf.veredicto === `posible_${tipo}`));
+}
+
 function anaRenderSeg() {
   const disponible = { q: anaEsV2(), resp: anaConRespuestas(anaVista()) };
   if (disponible[anaCmtFilter] === false) anaCmtFilter = 'top';
+  // "Bots" y "Trolls" aparecen solo si hay alguno marcado entre los que comentaron.
+  const v = anaVista();
+  for (const tipo of ['bot', 'troll']) {
+    const hay = Boolean(v && v.comentarios.some((c) => !c.deLaCuenta && anaEsSospechoso(c.usuario, tipo)));
+    const b = anaB.cmtSeg.querySelector(`[data-f="${tipo}"]`);
+    if (b) b.hidden = !hay;
+    if (!hay && anaCmtFilter === tipo) anaCmtFilter = 'top';
+  }
   anaB.cmtSeg.querySelectorAll('button').forEach((b) => {
     const on = b.dataset.f === anaCmtFilter;
     b.classList.toggle('on', on);
@@ -2044,6 +2134,7 @@ function anaFilteredCmts(base) {
   if (anaCmtFilter === 'q') list = list.filter((c) => c.pedido === true);
   else if (anaCmtFilter === 'resp') list = list.filter((c) => c.esRespuesta);
   else if (anaCmtFilter === 'ver') list = list.filter((c) => c.verificada);
+  else if (anaCmtFilter === 'bot' || anaCmtFilter === 'troll') list = list.filter((c) => !c.deLaCuenta && anaEsSospechoso(c.usuario, anaCmtFilter));
   else if (anaCmtFilter !== 'all') list = list.filter((c) => c.tono === anaCmtFilter);
   // Los números ya siguen la charla: el análisis pone cada respuesta detrás de su comentario.
   return [...list].sort(anaEnHilo() ? (p, q) => p.n - q.n : porLikes);
