@@ -29,6 +29,8 @@
 // columnas de la galería al terminar) y reportBuilder (el informe).
 // ==========================================================================
 
+const { segundoPico } = require('./commentTimeline');
+
 const UMBRAL_HECHO = 0.2;
 const TOP_LIKES = 6;
 const MAX_ETIQUETAS = 8;
@@ -189,7 +191,8 @@ function emojisResumen(comentarios) {
  * en el análisis: pueden ser menos que `n`. No toca la fila guardada.
  */
 function conFranjas(cuando, comentarios) {
-  const desde = Date.parse(cuando.desde);
+  // Los tramos arrancan en `inicio` (hora redonda); uno guardado antes, en la publicación.
+  const desde = Date.parse(cuando.inicio || cuando.desde);
   const unidad = Number(cuando.unidadHoras) * HORA;
   const cantidad = cuando.tramos.length;
   const ns = cuando.tramos.map(() => []);
@@ -221,6 +224,7 @@ function tiempoDe(row, comentarios) {
     primeroMin,
     mitadHoras,
     picoHoras: cuando && cuando.pico ? cuando.pico.h : null,
+    segundoPico: cuando && cuando.pico ? segundoPico(cuando.tramos, cuando.pico.indice) : null,
     ultimas24,
     sigueVivo: ultimas24 !== null ? ultimas24 > 0 : null,
   };
