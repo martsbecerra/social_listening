@@ -538,10 +538,21 @@
             <div class="tl-wrap" id="anaWhen"></div>
             <div class="an-tlk" id="anaTlk"></div>
             <p class="note" id="anaWhenNote"></p>
+            <div class="an-franja" id="anaFranja" hidden>
+              <div class="an-franja-h">
+                <h3 id="anaFranjaTit" tabindex="-1"></h3>
+                <button type="button" class="x" id="anaFranjaX" aria-label="Cerrar la franja">✕</button>
+                <button type="button" class="btn sm solo-admin" id="anaPerfBtn" data-tip="Mira el perfil de cada cuenta de la franja (seguidores, publicaciones, foto) y marca las que parecen bots. Antes de gastar muestra el costo.">Revisar perfiles</button>
+              </div>
+              <div class="an-perf" id="anaPerf" role="status" hidden></div>
+              <div class="an-franja-list" id="anaFranjaList"></div>
+              <button type="button" class="an-more" id="anaFranjaMore" hidden></button>
+            </div>
           </div>
-          <div class="card">
+          <div class="card an-askcard" id="anaAskCard">
             <div class="ct"><h2>Pedidos y preguntas</h2><span class="hint">agrupados por el modelo · un clic muestra los comentarios</span></div>
             <div class="an-asks" id="anaAsks"></div>
+            <button type="button" class="an-more" id="anaAsksMore" aria-expanded="false" hidden></button>
           </div>
         </div>
 

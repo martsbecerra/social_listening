@@ -5,7 +5,7 @@
 // páginas con sesión (instagram.html, x.html, dashboard.html), después de
 // theme.js y antes que cualquier otro script:
 //
-// - El rol. Marca <html data-rol="lector|operador">. Lo que gasta o escribe
+// - El rol. Marca <html data-rol="lector|operador"> (un admin, "operador" y data-admin). Lo que gasta o escribe
 //   lleva la clase `solo-operador` y el CSS lo oculta salvo con
 //   data-rol="operador" (también mientras no se sabe el rol); un control que
 //   no se oculta sino que se deshabilita (el selector de tono) lleva
@@ -25,12 +25,19 @@
 // ==========================================================================
 (function () {
   const ROL_KEY = 'sl.rol';
-  const ROLES = ['lector', 'operador'];
+  const ROLES = ['lector', 'operador', 'admin'];
   const root = document.documentElement;
 
+  // admin (diciembre 2026) ve todo lo del operador: se marca data-rol
+  // "operador" (así las reglas de .solo-operador no cambian) y además
+  // data-admin, que muestra lo de .solo-admin ("Revisar perfiles").
+  let rolActual = null; // el de verdad (admin incluido), para volver a aplicarlo
   function aplicarRol(rol) {
-    if (ROLES.includes(rol)) root.dataset.rol = rol;
+    rolActual = ROLES.includes(rol) ? rol : null;
+    if (ROLES.includes(rol)) root.dataset.rol = rol === 'admin' ? 'operador' : rol;
     else delete root.dataset.rol;
+    if (rol === 'admin') root.dataset.admin = '1';
+    else delete root.dataset.admin;
     const operador = root.dataset.rol === 'operador';
     document.querySelectorAll('.solo-operador-ctl').forEach((el) => {
       el.disabled = !operador;
@@ -128,5 +135,5 @@
   // Los controles que se arman antes de saber el rol quedan bien al llegar
   // (aplicarRol recorre los que ya están); los que se arman después leen
   // slEsOperador().
-  document.addEventListener('DOMContentLoaded', () => aplicarRol(root.dataset.rol));
+  document.addEventListener('DOMContentLoaded', () => aplicarRol(rolActual));
 })();

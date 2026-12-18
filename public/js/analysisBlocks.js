@@ -26,6 +26,19 @@ const ANA_CMTS_PAGE = 50;
 const ANA_TOP = 6;
 const ANA_RECL_LISTA = 9;
 const ANA_NA = 'No disponible en análisis anteriores';
+// "Cuándo comentaron": cuántos comentarios de la franja elegida se ven en la
+// tarjeta (los demás, en la lista de Comentarios). Diciembre 2026.
+const ANA_FRANJA_VER = 4;
+let anaFranja = null; // el índice del tramo elegido, o null
+let anaAsksOpen = false; // "Pedidos y preguntas" desplegado entero
+let anaPerfEstado = null; // la revisión de perfiles de la franja: { fase, ... }
+let anaPerfSeq = 0; // descarta respuestas de otra franja o de otro análisis
+const ANA_PERFIL = {
+  posible_bot: { cls: 'bot', label: 'posible bot' },
+  dudosa: { cls: 'dud', label: 'dudosa' },
+  no_existe: { cls: 'bot', label: 'ya no existe' },
+  normal: { cls: 'okp', label: 'perfil normal' },
+};
 
 const ANA_TONO = {
   positivo: { bar: 'bg-pos', text: 'sent-pos', label: 'Positivo' },
@@ -98,6 +111,16 @@ const anaB = {
   tlk: document.getElementById('anaTlk'),
   whenNote: document.getElementById('anaWhenNote'),
   asks: document.getElementById('anaAsks'),
+  askCard: document.getElementById('anaAskCard'),
+  asksMore: document.getElementById('anaAsksMore'),
+  tlcard: document.querySelector('.ana4 .an-tlcard'),
+  franja: document.getElementById('anaFranja'),
+  franjaTit: document.getElementById('anaFranjaTit'),
+  franjaX: document.getElementById('anaFranjaX'),
+  franjaList: document.getElementById('anaFranjaList'),
+  franjaMore: document.getElementById('anaFranjaMore'),
+  perfBtn: document.getElementById('anaPerfBtn'),
+  perf: document.getElementById('anaPerf'),
   top: document.getElementById('anaTop'),
   topNote: document.getElementById('anaTopNote'),
   topSeg: document.getElementById('anaTopSeg'),
@@ -199,6 +222,10 @@ function anaRender(a) {
   anaCloseTemaForm({ restoreFocus: false });
   anaCmtFilter = 'top';
   anaCmtSel = null;
+  anaFranja = null;
+  anaAsksOpen = false;
+  anaPerfEstado = null;
+  anaPerfSeq += 1;
   anaTopOrden = 'likes';
   anaCmtQ = '';
   anaB.cmtQ.value = '';
@@ -217,6 +244,7 @@ function anaRender(a) {
   anaRenderThemes();
   anaRenderCmp(v);
   anaRenderWhen();
+  anaRenderFranja();
   anaRenderAsks(v);
   anaRenderPeople(v);
   anaRenderAcct(v);
@@ -1125,7 +1153,20 @@ function anaRenderWhen() {
     const r = anaSvg('rect', { x: x0, y: T, width: Math.max(1, x1 - x0), height: H - T - B, class: 'tl-hit' });
     // El primer tramo, como lo dice el pico: "La primera hora", "Las primeras 6 h", "El primer día".
     r.dataset.tipTitle = c.tramos[i].h === 0 ? anaPeakLabel(0, c.unidadHoras).replace(/^./, (l) => l.toUpperCase()) : anaHourLabel(c.tramos[i].h);
-    r.dataset.tip = anaPlural(val, 'comentario', 'comentarios');
+    r.dataset.tip = `${anaPlural(val, 'comentario', 'comentarios')} · un clic los muestra`;
+    // Un clic (o Enter) abre los comentarios de la franja debajo del gráfico.
+    if (i === anaFranja) r.classList.add('on');
+    r.setAttribute('tabindex', '0');
+    r.setAttribute('role', 'button');
+    r.setAttribute('aria-pressed', String(i === anaFranja));
+    r.setAttribute('aria-label', `${r.dataset.tipTitle}: ${anaPlural(val, 'comentario', 'comentarios')}. Ver los comentarios de esta franja.`);
+    r.addEventListener('click', () => anaElegirFranja(i));
+    r.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        anaElegirFranja(i);
+      }
+    });
     svg.append(r);
   });
   anaB.when.replaceChildren(svg);
@@ -1161,15 +1202,285 @@ if (typeof ResizeObserver === 'function') {
   ).observe(anaB.hist);
 }
 
+// ---------------------------------------------------------------- la franja elegida (diciembre 2026)
+// Un clic en una franja de "Cuándo comentaron" abre, dentro de la misma
+// tarjeta, sus comentarios (los números los trae el servidor en
+// tramos[i].ns: el navegador no cuenta nada) y, para un admin, "Revisar
+// perfiles". Cada @usuario es un link a su perfil de Instagram.
+
+function anaTramos() {
+  const v = anaVista();
+  const c = v && v.tiempo && v.tiempo.cuando;
+  return c && Array.isArray(c.tramos) ? c : null;
+}
+
+function anaFranjaTitulo(c, i) {
+  const t = c.tramos[i];
+  return t.h === 0 ? anaPeakLabel(0, c.unidadHoras).replace(/^./, (l) => l.toUpperCase()) : `Franja ${anaHourLabel(t.h)}`;
+}
+
+/** El link al perfil de Instagram de un usuario (o el nombre solo, si no tiene forma de usuario). */
+function anaUsuarioLink(usuario) {
+  const u = String(usuario || '');
+  if (!/^[A-Za-z0-9._]{1,30}$/.test(u)) return anaEl('b', '', `@${u}`);
+  const a = anaEl('a', 'u', `@${u}`);
+  a.href = `https://www.instagram.com/${u}/`;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.setAttribute('aria-label', `@${u}: abrir su perfil de Instagram en otra pestaña`);
+  return a;
+}
+
+function anaPerfilDe(usuario) {
+  const v = anaVista();
+  const p = v && v.perfiles;
+  return p ? p[String(usuario || '').toLowerCase()] || null : null;
+}
+
+function anaPerfilChip(pf) {
+  const def = ANA_PERFIL[pf.veredicto] || ANA_PERFIL.normal;
+  const chip = anaEl('span', `pf ${def.cls}`, pf.senales && pf.senales.length && pf.veredicto !== 'normal' ? `${def.label} · ${pf.senales.slice(0, 3).join(', ')}` : def.label);
+  const cuando = pf.revisadoAt ? new Date(pf.revisadoAt) : null;
+  chip.dataset.tipTitle = 'Revisión del perfil';
+  chip.dataset.tip = `${(pf.senales || []).join('\n') || 'Sin señales de bot.'}${cuando && !Number.isNaN(cuando.getTime()) ? `\nRevisado el ${cuando.toLocaleDateString('es-AR')}` : ''}\nSon señales, no una prueba: mirá el perfil.`;
+  return chip;
+}
+
+function anaElegirFranja(i) {
+  anaFranja = anaFranja === i ? null : i;
+  anaPerfEstado = null;
+  anaPerfSeq += 1;
+  anaRenderWhen();
+  anaRenderFranja();
+  if (anaFranja !== null) anaB.franjaTit.focus({ preventScroll: true });
+}
+
+function anaRenderFranja() {
+  const c = anaTramos();
+  if (anaFranja === null || !c || !c.tramos[anaFranja]) {
+    anaFranja = null;
+    anaShow(anaB.franja, false);
+    anaB.franja.hidden = true;
+    anaFitAsks();
+    return;
+  }
+  const v = anaVista();
+  const t = c.tramos[anaFranja];
+  const ns = new Set(Array.isArray(t.ns) ? t.ns : []);
+  const lista = v.comentarios.filter((x) => ns.has(x.n)).sort((p, q) => (p.fecha || '').localeCompare(q.fecha || '') || p.n - q.n);
+  anaB.franja.hidden = false;
+  anaShow(anaB.franja, true);
+  const faltan = t.n > lista.length ? ` (${formatCount(lista.length)} en el análisis)` : '';
+  anaB.franjaTit.textContent = `${anaFranjaTitulo(c, anaFranja)} · ${anaPlural(t.n, 'comentario', 'comentarios')}${faltan}`;
+  anaB.franjaList.replaceChildren(
+    ...(lista.length ? lista.slice(0, ANA_FRANJA_VER).map(anaBuildCmt) : [anaEl('div', 'empty', 'Ninguno de los comentarios de esta franja quedó en el análisis.')])
+  );
+  anaShow(anaB.franjaMore, lista.length > ANA_FRANJA_VER);
+  anaB.franjaMore.hidden = !(lista.length > ANA_FRANJA_VER);
+  anaB.franjaMore.textContent = `Ver los ${formatCount(lista.length)} en la lista de comentarios ↓`;
+  anaB.perfBtn.disabled = !lista.length || Boolean(anaPerfEstado && anaPerfEstado.fase === 'revisando');
+  anaRenderPerf();
+  anaFitAsks();
+}
+
+anaB.franjaX.addEventListener('click', () => {
+  const i = anaFranja;
+  anaElegirFranja(i);
+  const r = anaB.when.querySelectorAll('.tl-hit')[i];
+  if (r) r.focus();
+});
+
+anaB.franjaMore.addEventListener('click', () => {
+  const c = anaTramos();
+  if (anaFranja === null || !c) return;
+  const t = c.tramos[anaFranja];
+  anaCmtSel = { tipo: 'franja', ids: new Set(t.ns || []), texto: anaFranjaTitulo(c, anaFranja).replace(/^Franja /, '') };
+  anaSelCambio();
+  anaB.cmtsTitle.closest('.card').scrollIntoView({ behavior: anaReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+});
+
+// --- Revisar perfiles (solo admin; el servidor lo vuelve a exigir) -------
+
+function anaPerfUrl() {
+  return `/api/analisis/${anaShown.id}/revisar-perfiles?plataforma=instagram`;
+}
+
+function anaRenderPerf() {
+  const e = anaPerfEstado;
+  anaB.perf.hidden = !e;
+  if (!e) {
+    anaB.perf.replaceChildren();
+    return;
+  }
+  const partes = [];
+  if (e.fase === 'consultando') partes.push(anaEl('p', '', 'Calculando cuántas cuentas y el costo…'));
+  if (e.fase === 'revisando') partes.push(anaEl('p', '', `Revisando ${anaPlural(e.r.aConsultar, 'perfil', 'perfiles')} en Apify… puede tardar unos minutos.`));
+  if (e.fase === 'error') partes.push(anaEl('p', 'err', e.error));
+  if (e.fase === 'costo') {
+    const r = e.r;
+    const linea = `${anaPlural(r.cuentas, 'cuenta distinta', 'cuentas distintas')} · ${formatCount(r.yaRevisadas)} ya ${r.yaRevisadas === 1 ? 'revisada' : 'revisadas'} (no se pagan) · ${formatCount(r.aConsultar)} a consultar${r.fuera ? ` · ${formatCount(r.fuera)} quedan para otra vez (tope por revisión)` : ''}`;
+    partes.push(anaEl('p', '', linea));
+    if (r.aConsultar > 0) {
+      partes.push(anaEl('p', 'cost', `Costo estimado: ${anaUsd(r.usd)}`));
+      const ok = anaEl('button', 'btn sm primary', `Revisar · ${anaUsd(r.usd)}`);
+      ok.type = 'button';
+      ok.addEventListener('click', anaPerfConfirmar);
+      const no = anaEl('button', 'btn sm ghost', 'Cancelar');
+      no.type = 'button';
+      no.addEventListener('click', () => {
+        anaPerfEstado = null;
+        anaRenderFranja();
+        anaB.perfBtn.focus();
+      });
+      const row = anaEl('div', 'acts');
+      row.append(ok, no);
+      partes.push(row);
+    } else {
+      partes.push(anaEl('p', '', 'Ya están todas revisadas: las marcas se ven en cada comentario.'));
+    }
+  }
+  if (e.fase === 'listo') {
+    const r = e.r;
+    const vals = Object.values(r.perfiles || {});
+    const bots = vals.filter((p) => p.veredicto === 'posible_bot' || p.veredicto === 'no_existe').length;
+    const dud = vals.filter((p) => p.veredicto === 'dudosa').length;
+    partes.push(anaEl('p', '', `Listo: ${anaPlural(vals.length, 'cuenta revisada', 'cuentas revisadas')} · ${anaPlural(bots, 'posible bot', 'posibles bots')} · ${anaPlural(dud, 'dudosa', 'dudosas')}${r.fallaron ? ` · ${formatCount(r.fallaron)} sin respuesta de Apify` : ''}.`));
+  }
+  anaB.perf.replaceChildren(...partes);
+}
+
+anaB.perfBtn.addEventListener('click', async () => {
+  if (!anaShown || anaFranja === null) return;
+  const seq = ++anaPerfSeq;
+  anaPerfEstado = { fase: 'consultando' };
+  anaRenderPerf();
+  try {
+    const r = await anaApi(anaPerfUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ franja: anaFranja }) });
+    if (seq !== anaPerfSeq) return;
+    anaPerfEstado = { fase: 'costo', r };
+  } catch (err) {
+    if (seq !== anaPerfSeq) return;
+    anaPerfEstado = { fase: 'error', error: err.message };
+  }
+  anaRenderFranja();
+});
+
+async function anaPerfConfirmar() {
+  if (!anaShown || anaFranja === null || !anaPerfEstado || anaPerfEstado.fase !== 'costo') return;
+  const seq = ++anaPerfSeq;
+  const id = anaShown.id;
+  anaPerfEstado = { fase: 'revisando', r: anaPerfEstado.r };
+  anaRenderFranja();
+  try {
+    const r = await anaApi(anaPerfUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ franja: anaFranja, confirmar: true }) });
+    // Las marcas quedan en la vista aunque la persona ya haya cambiado de franja.
+    if (anaShown && anaShown.id === id && anaShown.vista) {
+      anaShown.vista.perfiles = { ...(anaShown.vista.perfiles || {}), ...(r.perfiles || {}) };
+      anaRenderCmts();
+    }
+    if (seq !== anaPerfSeq) return;
+    anaPerfEstado = { fase: 'listo', r };
+  } catch (err) {
+    if (seq !== anaPerfSeq) return;
+    anaPerfEstado = { fase: 'error', error: err.message };
+  }
+  anaRenderFranja();
+}
+
+// --- El alto parejo de "Cuándo comentaron" y "Pedidos y preguntas" -------
+// Los pedidos se muestran hasta el alto de la tarjeta del gráfico; los que no
+// entran, con "Ver N más". En una columna (celular), los primeros 5.
+
+const ANA_ASKS_UNA_COLUMNA = 5;
+
+function anaFitAsks() {
+  const items = [...anaB.asks.querySelectorAll('.an-ask')];
+  items.forEach((el) => {
+    el.hidden = false;
+  });
+  anaB.asks.style.maxHeight = '';
+  anaB.asks.classList.remove('cut');
+  anaB.asksMore.hidden = true;
+  if (!items.length) return;
+  if (anaAsksOpen) {
+    anaB.asksMore.hidden = false;
+    anaB.asksMore.textContent = 'Ver menos ▴';
+    anaB.asksMore.setAttribute('aria-expanded', 'true');
+    return;
+  }
+  const lado = anaB.tlcard.offsetWidth > 0 && anaB.tlcard.offsetTop === anaB.askCard.offsetTop;
+  let ocultos = 0;
+  if (!lado) {
+    // En una columna (celular): los primeros 5.
+    items.forEach((el, i) => {
+      el.hidden = i >= ANA_ASKS_UNA_COLUMNA;
+    });
+    ocultos = Math.max(0, items.length - ANA_ASKS_UNA_COLUMNA);
+  } else {
+    const objetivo = anaB.tlcard.offsetHeight;
+    anaB.asksMore.hidden = false;
+    if (anaB.askCard.offsetHeight <= objetivo + 1) {
+      anaB.asksMore.hidden = true;
+      return;
+    }
+    // Lo que ocupa la tarjeta además de la lista (título, márgenes, botón):
+    // la lista se corta justo en el alto del gráfico, con un degradé, y lo
+    // que queda debajo del corte no se dibuja (ni recibe el foco).
+    const lugar = Math.max(120, objetivo - (anaB.askCard.offsetHeight - anaB.asks.offsetHeight));
+    const top0 = anaB.asks.offsetTop;
+    items.forEach((el) => {
+      const arriba = el.offsetTop - top0;
+      if (arriba + el.offsetHeight > lugar) ocultos += 1;
+      if (arriba >= lugar - 24) el.hidden = true;
+    });
+    anaB.asks.style.maxHeight = `${lugar}px`;
+    anaB.asks.classList.add('cut');
+  }
+  if (!ocultos) {
+    anaB.asksMore.hidden = true;
+    anaB.asks.style.maxHeight = '';
+    anaB.asks.classList.remove('cut');
+    return;
+  }
+  anaB.asksMore.hidden = false;
+  anaB.asksMore.textContent = `Ver ${formatCount(ocultos)} más ▾`;
+  anaB.asksMore.setAttribute('aria-expanded', 'false');
+}
+
+anaB.asksMore.addEventListener('click', () => {
+  const primeraOculta = [...anaB.asks.querySelectorAll('.an-ask')].findIndex((el) => el.hidden || el.offsetTop - anaB.asks.offsetTop + el.offsetHeight > anaB.asks.clientHeight);
+  anaAsksOpen = !anaAsksOpen;
+  anaFitAsks();
+  // Al abrir, el foco pasa al primero que estaba oculto.
+  if (anaAsksOpen && primeraOculta >= 0) anaB.asks.children[primeraOculta].focus();
+});
+
+if (typeof ResizeObserver === 'function') {
+  let anaFitW = 0;
+  let anaFitH = 0;
+  new ResizeObserver(() =>
+    requestAnimationFrame(() => {
+      const w = anaB.tlcard.offsetWidth;
+      const h = anaB.tlcard.offsetHeight;
+      if (!anaShown || !w || (w === anaFitW && h === anaFitH)) return;
+      anaFitW = w;
+      anaFitH = h;
+      anaFitAsks();
+    })
+  ).observe(anaB.tlcard);
+}
+
 // ---------------------------------------------------------------- pedidos
 
 function anaRenderAsks(v) {
   if (!v.pedidos) {
     anaB.asks.replaceChildren(anaNa('los pedidos se agrupan en los análisis nuevos'));
+    anaFitAsks();
     return;
   }
   if (!v.pedidos.length) {
     anaB.asks.replaceChildren(anaEl('div', 'empty', 'No hubo pedidos ni preguntas concretas.'));
+    anaFitAsks();
     return;
   }
   anaB.asks.replaceChildren(
@@ -1194,6 +1505,7 @@ function anaRenderAsks(v) {
       return b;
     })
   );
+  anaFitAsks();
 }
 
 // ---------------------------------------------------------------- los que más pegaron
@@ -1703,7 +2015,7 @@ function anaCmtsBase() {
   const sel = anaCmtSel;
   if (sel && sel.tipo === 'tema') {
     list = v.version === 2 ? list.filter((c) => c.temaId === sel.id) : list.filter((c) => (c.temasV1 || []).includes(sel.nombre));
-  } else if (sel && sel.tipo === 'pedido') {
+  } else if (sel && (sel.tipo === 'pedido' || sel.tipo === 'franja')) {
     list = list.filter((c) => sel.ids.has(c.n));
   } else if (sel && sel.tipo === 'persona') {
     list = list.filter((c) => String(c.usuario).toLowerCase() === sel.usuario);
@@ -1750,8 +2062,10 @@ function anaBuildCmt(c, i) {
   bar.setAttribute('aria-hidden', 'true');
   const body = anaEl('div');
   const w = anaEl('div', 'w');
-  w.append(anaEl('b', '', `@${c.usuario}`));
+  w.append(anaUsuarioLink(c.usuario));
   if (c.verificada) w.append(anaVerificada());
+  const pf = anaPerfilDe(c.usuario);
+  if (pf && !c.deLaCuenta) w.append(anaPerfilChip(pf));
   if (c.deLaCuenta) w.append(anaEl('span', 'cta', 'la cuenta'));
   if (c.esRespuesta) w.append(anaEl('span', 'rp', c.respondeAUsuario ? `↳ responde a @${c.respondeAUsuario}` : '↳ respuesta'));
   w.append(anaEl('span', '', c.likes === null ? '♥ —' : `♥ ${formatCount(c.likes)}`));
@@ -1784,6 +2098,8 @@ function anaRenderCmts() {
         ? `Tema: ${sel.nombre}`
         : sel.tipo === 'pedido'
           ? `Pedido: ${sel.texto}`
+          : sel.tipo === 'franja'
+            ? `Franja: ${sel.texto}`
           : sel.tipo === 'hilo'
             ? `Hilo de ${sel.usuario ? `@${sel.usuario}` : 'un comentario'}`
             : sel.tipo === 'cuenta'
