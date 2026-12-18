@@ -1099,6 +1099,7 @@ revocable"). Tests: `test/requireRole.test.js`, `test/session.test.js` y
 |---|---|---|
 | `lector` | Ver todo (Monitoreo, Mapa, Análisis, Estadísticas, inicio, CSV). No gasta ni escribe. | `email` o `email;lector` en `config/allowed-emails.txt` o en `ALLOWED_EMAILS` (es el de por defecto; un rol mal escrito también vale lector, con aviso) |
 | `operador` | Todo: actualizar, analizar y confirmar, agregar y sacar fuentes, ignorar y cambiar el tono, editar temas, figuras y reclamos, eliminar análisis, backfill. | `email;operador` |
+| `admin` | Lo del operador y además "Revisar perfiles" del análisis (gasta en Apify; `requireRole('admin')`). En el navegador marca `data-rol="operador"` y `data-admin` (`.solo-admin`). | `email;admin` |
 
 - **Dónde se aplica.** La regla es general y vive en el gate
   (`src/auth/gate.js`): en `/api/`, todo método que no sea GET, HEAD u
@@ -2169,6 +2170,27 @@ públicas). La F va en dos PR: F1 (modelo y servidor, tag `v4-fase-f1`) y F2
   curso su avance (sin avance, cero: no se inventa). Queda en memoria 10
   min después de terminar; después la ruta devuelve la fila (`pasos:
   null`).
+- **Franjas y revisar perfiles** (diciembre 2026, SDD en
+  `openspec/changes/analisis-perfiles/`; tests `perfilesRevision` y
+  `analisisMetricas`): `tiempoDe` suma a cada tramo `ns`, los números de
+  los comentarios guardados del público en esa franja (la regla de
+  `commentTimeline`; la curva cuenta todos los traídos, `ns` solo los
+  guardados). Un clic en la franja abre sus comentarios en la misma tarjeta
+  (`anaRenderFranja`; "Ver los N en la lista" filtra con `anaCmtSel` tipo
+  `franja`). Todo @usuario de un comentario es un link a su perfil
+  (`anaUsuarioLink`). `POST /api/analisis/:id/revisar-perfiles`
+  `{ franja, confirmar }`: `requireRole('admin')`, en `RUTAS_GASTO`; sin
+  `confirmar` solo dice cuántas cuentas y el costo; con él, consulta en
+  lotes de 10 por `instagram.fetchProfileFacts` (SIEMPRE el oficial,
+  `resultsType: 'details'`, 0,0023 por perfil, fase `perfiles`), tope 200
+  por revisión, una a la vez por análisis (409). Las señales y el veredicto
+  (`posible_bot` | `dudosa` | `normal` | `no_existe`) salen de
+  `src/perfilesRevision.js` (puro); se guardan en `perfiles_revisados` y lo
+  revisado en 30 días no se paga de nuevo. `vista.perfiles` (en
+  `analysisRoutes.vistaDe`) trae el veredicto de quienes comentaron. Los
+  tests stubean `instagram.fetchProfileFacts`. Alto parejo: `.an-2` va con
+  `align-items: stretch`; en `.an-2b` manda el gráfico y `anaFitAsks` corta
+  los pedidos a su alto con "Ver N más".
 - **"Cuándo comentaron"** (`src/commentTimeline.js`, sin dependencias):
   sobre TODOS los comentarios traídos (la muestra está ordenada por likes),
   solo con la fecha de la publicación y 10 o más con fecha; por hora hasta

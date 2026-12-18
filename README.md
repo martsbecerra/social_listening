@@ -2435,13 +2435,39 @@ es `test/securityHeaders.test.js`.
   rechazó la clave. El nombre de la variable queda en el log.
 - **Producción:** `NODE_ENV=production` (ver `.env.example`).
 
+### Análisis: franjas de "Cuándo comentaron" y revisar perfiles (diciembre 2026)
+
+SDD en `openspec/changes/analisis-perfiles/`. Tests:
+`test/perfilesRevision.test.js` y `test/analisisMetricas.test.js`.
+
+- **Un clic en una franja** del gráfico abre sus comentarios en la misma
+  tarjeta (los 4 primeros por hora y "Ver los N en la lista de
+  comentarios", que filtra la lista con la pastilla "Franja: …"). Los
+  números de cada franja los da el servidor (`vista.tiempo.cuando.tramos[i].ns`).
+- **Cada @usuario es un link** a su perfil de Instagram (otra pestaña).
+- **Revisar perfiles** (solo el rol `admin`): consulta el perfil de cada
+  cuenta de la franja con `apify/instagram-scraper` (`resultsType:
+  'details'`, US$ 0,0023 por perfil, lotes de 10, fase `perfiles` con el id
+  del análisis). Antes de gastar muestra cuántas cuentas, cuántas ya están
+  revisadas (no se pagan por 30 días) y el costo. Marca cada comentario con
+  "posible bot" (dos señales o más), "dudosa" (una), "perfil normal" o "ya
+  no existe", con los motivos: 0 publicaciones, menos de 10 seguidores,
+  sigue a muchos y lo siguen pocos, sin foto, sin nombre ni descripción,
+  usuario con muchos números. Son señales, no una prueba. Tabla
+  `perfiles_revisados`; ruta `POST /api/analisis/:id/revisar-perfiles`
+  (`{ franja, confirmar }`, en `RUTAS_GASTO`).
+- **Alto parejo**: las tarjetas de cada fila de la solapa tienen el mismo
+  alto; "Pedidos y preguntas" se corta al alto de "Cuándo comentaron" con
+  "Ver N más".
+
 ### Roles y sesión revocable (noviembre 2026)
 
 Rama `roles-y-sesion` (OWASP ASVS V7 y V8). Tests: `test/requireRole.test.js`
 y `test/session.test.js`.
 
 - **Roles.** `lector` ve todo pero no gasta ni escribe; `operador` puede
-  todo. Salen de la allowlist (`email;rol`, `src/auth/allowlist.js`) en cada
+  todo lo de siempre; `admin` (diciembre 2026) es un operador que además
+  puede "Revisar perfiles" del análisis (`requireRole('admin')`). Salen de la allowlist (`email;rol`, `src/auth/allowlist.js`) en cada
   pedido. **La regla es general, no ruta por ruta**: en el gate
   (`src/auth/gate.js`), todo pedido a `/api/` que no sea GET, HEAD u OPTIONS
   exige `operador`, salvo `/api/auth/*` (un lector tiene que poder salir), y
