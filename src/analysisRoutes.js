@@ -48,6 +48,11 @@ const { buildAnalysisView, columnasDeVista } = require('./analysisMetrics');
 const { buildInforme, buildComentariosCsv, buildReclamosCsvDeBase } = require('./reportBuilder');
 const { aplicarCambio, traducirListaVieja } = require('./analysisTemas');
 const { rutaAsync } = require('./asyncRoute');
+const { requireRole } = require('./auth/requireRole');
+const { runWithContext } = require('./usageContext');
+const apifyCost = require('./apifyCost');
+const perfilesRevision = require('./perfilesRevision');
+const instagram = require('./platforms/instagram');
 
 const PLATAFORMAS = new Set(['instagram', 'x']);
 const MAX_TEMAS = 8;
@@ -95,7 +100,24 @@ function vistaDe(analisis) {
     }),
   });
   vista.imagen = imagenDe(analisis);
+  vista.perfiles = perfilesDeVista(analisis.plataforma, vista);
   return vista;
+}
+
+/**
+ * Lo revisado con "Revisar perfiles" de quienes comentaron (diciembre
+ * 2026): usuario → { veredicto, senales, revisadoAt }. Solo el veredicto y
+ * sus motivos; los números del perfil quedan en la base.
+ */
+function perfilesDeVista(plataforma, vista) {
+  const out = {};
+  try {
+    const revisados = db.getPerfilesRevisados(plataforma, (vista.comentarios || []).map((c) => c.usuario));
+    for (const [u, r] of revisados) out[u] = { veredicto: r.veredicto, senales: r.senales, revisadoAt: r.revisadoAt };
+  } catch (err) {
+    console.error('[perfiles] no se pudieron leer las revisiones:', err.message);
+  }
+  return out;
 }
 
 /**
@@ -342,6 +364,78 @@ function register(app) {
     }
     console.log(`[analisis] #${id} (${plataforma}) eliminado · ${borrado.reclamos} reclamos · foto ${foto ? 'borrada' : 'queda'}`);
     return res.json({ id, reclamos: borrado.reclamos, foto });
+  }));
+
+  // "Revisar perfiles" (diciembre 2026, src/perfilesRevision.js): los
+  // perfiles de quienes comentaron en una franja de "Cuándo comentaron".
+  // Solo admin (gasta en Apify). Sin `confirmar`, solo dice cuántas cuentas
+  // y cuánto cuesta; con `confirmar: true`, consulta las que faltan (lo
+  // revisado en 30 días no se vuelve a pagar) y responde los veredictos. En
+  // RUTAS_GASTO.
+  const revisandoPerfiles = new Set();
+  app.post('/api/analisis/:id/revisar-perfiles', requireRole('admin'), rutaAsync(async (req, res) => {
+    const plataforma = plataformaDe(req, res);
+    if (!plataforma) return undefined;
+    if (plataforma !== 'instagram') return res.status(400).json({ error: 'Revisar perfiles es solo de Instagram.' });
+    const id = idDe(req);
+    const analisis = id ? db.getAnalisis(id, plataforma) : null;
+    if (!analisis || analisis.estado !== 'ok') return res.status(404).json({ error: 'No existe ese análisis.' });
+    const body = req.body || {};
+    const franja = Number(body.franja);
+    const vista = buildAnalysisView(analisis);
+    const deFranja = perfilesRevision.usuariosDeFranja(vista, franja);
+    if (!deFranja) return res.status(400).json({ error: 'Esa franja no existe en este análisis.' });
+
+    const revisados = db.getPerfilesRevisados(plataforma, deFranja.usuarios);
+    const yaRevisadas = deFranja.usuarios.filter((u) => revisados.has(u) && perfilesRevision.vigente(revisados.get(u).revisadoAt));
+    const pendientes = deFranja.usuarios.filter((u) => !yaRevisadas.includes(u));
+    const aConsultar = pendientes.slice(0, perfilesRevision.MAX_CUENTAS_POR_REVISION);
+    const resumen = {
+      cuentas: deFranja.usuarios.length,
+      yaRevisadas: yaRevisadas.length,
+      aConsultar: aConsultar.length,
+      fuera: pendientes.length - aConsultar.length,
+      usd: apifyCost.usdForItems(aConsultar.length),
+    };
+    if (body.confirmar !== true) return res.json(resumen);
+
+    if (revisandoPerfiles.has(id)) return res.status(409).json({ error: 'Ya se están revisando perfiles de este análisis.' });
+    revisandoPerfiles.add(id);
+    let fallaron = 0;
+    try {
+      const lotes = perfilesRevision.enLotes(aConsultar);
+      const resultados = await runWithContext({ phase: 'perfiles', analisisId: id }, () =>
+        Promise.allSettled(lotes.map((lote) => instagram.fetchProfileFacts(lote)))
+      );
+      const ahora = new Date().toISOString();
+      resultados.forEach((r, i) => {
+        if (r.status !== 'fulfilled') {
+          fallaron += lotes[i].length;
+          console.error(`[perfiles] análisis #${id}: falló un lote de ${lotes[i].length}:`, (r.reason && (r.reason.code || r.reason.message)) || r.reason);
+          return;
+        }
+        for (const u of lotes[i]) {
+          // Sin respuesta en un run cortado: no se sabe, no se anota.
+          if (!r.value.perfiles.has(u)) {
+            if (r.value.parcial) fallaron += 1;
+            else db.savePerfilRevisado({ plataforma, username: u, ...perfilesRevision.evaluarPerfil(u, null), analisisId: id, revisadoAt: ahora });
+            continue;
+          }
+          const datos = r.value.perfiles.get(u);
+          db.savePerfilRevisado({ plataforma, username: u, ...perfilesRevision.evaluarPerfil(u, datos), datos, analisisId: id, revisadoAt: ahora });
+        }
+      });
+    } finally {
+      revisandoPerfiles.delete(id);
+    }
+    if (fallaron === aConsultar.length && aConsultar.length > 0) {
+      return res.status(502).json({ error: 'Apify no respondió: no se pudo revisar ningún perfil. Probá de nuevo más tarde.' });
+    }
+    const perfiles = {};
+    for (const [u, r] of db.getPerfilesRevisados(plataforma, deFranja.usuarios)) {
+      perfiles[u] = { veredicto: r.veredicto, senales: r.senales, revisadoAt: r.revisadoAt };
+    }
+    return res.json({ ...resumen, fallaron, perfiles });
   }));
 
   app.get('/api/analisis/:id/comentarios.csv', (req, res) => {

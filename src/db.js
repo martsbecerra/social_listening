@@ -1610,6 +1610,25 @@ for (const [col, type] of [['pct_neg', 'REAL'], ['tiene_hecho', 'INTEGER'], ['n_
 }
 db.exec('CREATE INDEX IF NOT EXISTS idx_analisis_cuenta ON analisis(plataforma, cuenta, started_at)');
 
+// "Revisar perfiles" del análisis (diciembre 2026, src/perfilesRevision.js):
+// lo que dijo el perfil de una cuenta que comentó y el veredicto. Una fila
+// por cuenta y plataforma; se pisa al volver a revisarla. Lo revisado hace
+// menos de 30 días no se vuelve a pagar. `datos` es JSON (seguidores,
+// seguidos, publicaciones, privada…); sin CHECK: el veredicto lo valida el
+// módulo.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS perfiles_revisados (
+    plataforma TEXT NOT NULL,
+    username TEXT NOT NULL,
+    veredicto TEXT NOT NULL,
+    senales TEXT NOT NULL,
+    datos TEXT,
+    analisis_id INTEGER,
+    revisado_at TEXT NOT NULL,
+    PRIMARY KEY (plataforma, username)
+  )
+`);
+
 // Figuras públicas (fase F, src/figuras.js): el rol y la alineación de quien
 // comenta. La mantiene el equipo; el modelo solo deja sugerencias
 // (origen 'sugerida') que nunca pisan una fila del equipo, y una sugerida
@@ -3880,6 +3899,53 @@ function figuraDeFila(row) {
   };
 }
 
+const upsertPerfilRevisadoStmt = db.prepare(`
+  INSERT INTO perfiles_revisados (plataforma, username, veredicto, senales, datos, analisis_id, revisado_at)
+  VALUES (@plataforma, @username, @veredicto, @senales, @datos, @analisisId, @revisadoAt)
+  ON CONFLICT(plataforma, username) DO UPDATE SET
+    veredicto = excluded.veredicto, senales = excluded.senales, datos = excluded.datos,
+    analisis_id = excluded.analisis_id, revisado_at = excluded.revisado_at
+`);
+const getPerfilesRevisadosStmt = db.prepare(`
+  SELECT * FROM perfiles_revisados
+  WHERE plataforma = ? AND username IN (SELECT value FROM json_each(?))
+`);
+
+function jsonONull(texto, porDefecto) {
+  try {
+    return texto ? JSON.parse(texto) : porDefecto;
+  } catch {
+    return porDefecto;
+  }
+}
+
+/** Guarda (o pisa) la revisión de una cuenta. Plataforma obligatoria. */
+function savePerfilRevisado({ plataforma, username, veredicto, senales, datos = null, analisisId = null, revisadoAt = new Date().toISOString() }) {
+  if (!plataforma) throw new Error('savePerfilRevisado: falta plataforma');
+  upsertPerfilRevisadoStmt.run({
+    plataforma,
+    username: String(username).toLowerCase(),
+    veredicto,
+    senales: JSON.stringify(Array.isArray(senales) ? senales : []),
+    datos: datos ? JSON.stringify(datos) : null,
+    analisisId,
+    revisadoAt,
+  });
+}
+
+/** @returns {Map<string, { veredicto, senales, datos, revisadoAt, analisisId }>} usuario (minúsculas) → revisión. */
+function getPerfilesRevisados(plataforma, usernames) {
+  if (!plataforma) throw new Error('getPerfilesRevisados: falta plataforma');
+  const lista = [...new Set((usernames || []).map((u) => String(u || '').toLowerCase()).filter(Boolean))];
+  if (!lista.length) return new Map();
+  return new Map(
+    getPerfilesRevisadosStmt.all(plataforma, JSON.stringify(lista)).map((r) => [
+      r.username,
+      { veredicto: r.veredicto, senales: jsonONull(r.senales, []), datos: jsonONull(r.datos, null), revisadoAt: r.revisado_at, analisisId: r.analisis_id },
+    ])
+  );
+}
+
 function listFiguras() {
   return listFigurasStmt.all().map(figuraDeFila);
 }
@@ -4135,6 +4201,8 @@ sembrarCuentasExcluidas();
 require('./llmRegistro').setEscritor(insertLlmCall);
 
 module.exports = {
+  savePerfilRevisado,
+  getPerfilesRevisados,
   ping,
   normalizarCuentaExcluida,
   listCuentasExcluidas,
