@@ -322,12 +322,26 @@ const PROFILE_RANK = { incompleta: 0, vacia: 1, ok: 2 };
  *   `profiles`, por cuenta en minúsculas; `results`, lo que cobra el actor.
  */
 async function fetchProfiles(accounts) {
+  const { pedidas, items, parcial } = await runProfiles(accounts);
+  const profiles = new Map();
+  for (const raw of items) {
+    const key = raw && typeof raw === 'object' ? requestedAccountOf(raw, pedidas) : null;
+    if (!key) continue;
+    const profile = profileOf(raw, pedidas.get(key));
+    const previo = profiles.get(key);
+    if (!previo || PROFILE_RANK[profile.status] > PROFILE_RANK[previo.status]) profiles.set(key, profile);
+  }
+  return { profiles, parcial, results: items.length };
+}
+
+/** UN run de perfiles (resultsType 'details'): lo comparten fetchProfiles y fetchProfileFacts. */
+async function runProfiles(accounts) {
   const pedidas = new Map();
   for (const account of Array.isArray(accounts) ? accounts : []) {
     const name = String(account || '').trim();
     if (name && !pedidas.has(name.toLowerCase())) pedidas.set(name.toLowerCase(), name);
   }
-  if (pedidas.size === 0) return { profiles: new Map(), parcial: false, results: 0 };
+  if (pedidas.size === 0) return { pedidas, items: [], parcial: false };
 
   let items;
   let parcial = false;
@@ -342,17 +356,51 @@ async function fetchProfiles(accounts) {
     items = err.partialItems;
     parcial = true;
   }
+  return { pedidas, items: Array.isArray(items) ? items : [], parcial };
+}
 
-  const list = Array.isArray(items) ? items : [];
-  const profiles = new Map();
-  for (const raw of list) {
+function numeroONull(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+/**
+ * Los datos de perfil de varias cuentas en UN run, para "Revisar perfiles"
+ * del análisis de publicación (src/perfilesRevision.js, diciembre 2026).
+ * Mismo actor y misma tarifa que fetchProfiles (0,0023 por perfil); acá no
+ * interesan las publicaciones sino lo que dice el perfil.
+ * @param {string[]} accounts
+ * @returns {Promise<{ perfiles: Map<string, object>, parcial: boolean, results: number }>}
+ *   Por cuenta en minúsculas: `{ existe, seguidores, seguidos, posteos,
+ *   privada, verificada, conFoto, nombre, bio, links }` (los números, null
+ *   sin dato). Una cuenta que no vino no está en el mapa; una que no existe
+ *   o no se pudo leer, `existe: false`.
+ */
+async function fetchProfileFacts(accounts) {
+  const { pedidas, items, parcial } = await runProfiles(accounts);
+  const perfiles = new Map();
+  for (const raw of items) {
     const key = raw && typeof raw === 'object' ? requestedAccountOf(raw, pedidas) : null;
     if (!key) continue;
-    const profile = profileOf(raw, pedidas.get(key));
-    const previo = profiles.get(key);
-    if (!previo || PROFILE_RANK[profile.status] > PROFILE_RANK[previo.status]) profiles.set(key, profile);
+    if (raw.error) {
+      if (!perfiles.has(key)) perfiles.set(key, { existe: false, error: String(raw.error).slice(0, 60) });
+      continue;
+    }
+    perfiles.set(key, {
+      existe: true,
+      seguidores: numeroONull(raw.followersCount),
+      seguidos: numeroONull(raw.followsCount),
+      posteos: numeroONull(raw.postsCount),
+      privada: raw.private === true,
+      verificada: raw.verified === true,
+      conFoto: Boolean(raw.profilePicUrl || raw.profilePicUrlHD),
+      nombre: typeof raw.fullName === 'string' ? raw.fullName.slice(0, 120) : '',
+      bio: typeof raw.biography === 'string' ? raw.biography.slice(0, 300) : '',
+      links: Array.isArray(raw.externalUrls) ? raw.externalUrls.length : 0,
+    });
   }
-  return { profiles, parcial, results: list.length };
+  return { perfiles, parcial, results: items.length };
 }
 
 module.exports = {
@@ -370,4 +418,5 @@ module.exports = {
   fetchAccountFollowers,
   fetchPostDetails,
   fetchProfiles,
+  fetchProfileFacts,
 };

@@ -78,6 +78,8 @@ const adapter = {
   fetchPostDetails: (urls) => PROVIDERS.apify.fetchPostDetails(urls),
   // Igual: los perfiles del benchmark (BENCHMARK_MODE=details).
   fetchProfiles: (accounts) => PROVIDERS.apify.fetchProfiles(accounts),
+  // Igual: los perfiles de "Revisar perfiles" del análisis (src/perfilesRevision.js).
+  fetchProfileFacts: (accounts) => PROVIDERS.apify.fetchProfileFacts(accounts),
   /**
    * Qué métricas expone esta plataforma, para que el frontend arme las
    * columnas leyendo de acá en vez de hardcodearlas, y para que el
