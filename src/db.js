@@ -3946,6 +3946,26 @@ function getPerfilesRevisados(plataforma, usernames) {
   );
 }
 
+// En cuántas publicaciones distintas (análisis terminados) comentó cada
+// usuario: una señal de troll de "Revisar perfiles" (diciembre 2026). Solo
+// se pregunta por los ya revisados de un análisis (hasta unos cientos).
+const countPublicacionesPorUsuarioStmt = db.prepare(`
+  SELECT lower(json_extract(j.value, '$.usuario')) AS usuario, COUNT(DISTINCT coalesce(a.post_code, a.url, a.id)) AS n
+  FROM analisis a, json_each(a.comentarios) j
+  WHERE a.plataforma = ? AND a.estado = 'ok' AND a.comentarios IS NOT NULL
+    AND lower(json_extract(j.value, '$.usuario')) IN (SELECT value FROM json_each(?))
+    AND coalesce(json_extract(j.value, '$.deLaCuenta'), 0) = 0
+  GROUP BY 1
+`);
+
+/** @returns {Map<string, number>} usuario (minúsculas) → publicaciones analizadas en las que comentó. */
+function countPublicacionesPorUsuario(plataforma, usernames) {
+  if (!plataforma) throw new Error('countPublicacionesPorUsuario: falta plataforma');
+  const lista = [...new Set((usernames || []).map((u) => String(u || '').toLowerCase()).filter(Boolean))];
+  if (!lista.length) return new Map();
+  return new Map(countPublicacionesPorUsuarioStmt.all(plataforma, JSON.stringify(lista)).map((r) => [r.usuario, r.n]));
+}
+
 function listFiguras() {
   return listFigurasStmt.all().map(figuraDeFila);
 }
@@ -4203,6 +4223,7 @@ require('./llmRegistro').setEscritor(insertLlmCall);
 module.exports = {
   savePerfilRevisado,
   getPerfilesRevisados,
+  countPublicacionesPorUsuario,
   ping,
   normalizarCuentaExcluida,
   listCuentasExcluidas,

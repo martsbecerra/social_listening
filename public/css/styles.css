@@ -5352,6 +5352,14 @@ svg.line {
   font: 400 9.5px var(--mono);
   fill: var(--glow-text);
 }
+.ana4 .tl-pub line {
+  stroke: var(--c2);
+  stroke-dasharray: 2 4;
+}
+.ana4 .tl-pub text {
+  font: 400 9.5px var(--mono);
+  fill: var(--c2-text);
+}
 .ana4 .tl-peak line {
   stroke: var(--neg);
   stroke-dasharray: 3 3;

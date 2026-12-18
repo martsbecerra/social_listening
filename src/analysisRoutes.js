@@ -106,14 +106,31 @@ function vistaDe(analisis) {
 
 /**
  * Lo revisado con "Revisar perfiles" de quienes comentaron (diciembre
- * 2026): usuario → { veredicto, senales, revisadoAt }. Solo el veredicto y
- * sus motivos; los números del perfil quedan en la base.
+ * 2026): usuario → { veredicto, senales, revisadoAt }. El veredicto (bot o
+ * troll) se calcula acá, al leer, con los datos del perfil guardados, los
+ * comentarios de la cuenta en ESTE análisis y en cuántas publicaciones
+ * analizadas comentó: una regla nueva vale para todo lo ya revisado.
+ * @param {string[]} [solo] limitar a estos usuarios
  */
-function perfilesDeVista(plataforma, vista) {
+function perfilesDeVista(plataforma, vista, solo = null) {
   const out = {};
   try {
-    const revisados = db.getPerfilesRevisados(plataforma, (vista.comentarios || []).map((c) => c.usuario));
-    for (const [u, r] of revisados) out[u] = { veredicto: r.veredicto, senales: r.senales, revisadoAt: r.revisadoAt };
+    const usuarios = solo || (vista.comentarios || []).map((c) => c.usuario);
+    const revisados = db.getPerfilesRevisados(plataforma, usuarios);
+    if (!revisados.size) return out;
+    const publicaciones = db.countPublicacionesPorUsuario(plataforma, [...revisados.keys()]);
+    const suyos = new Map();
+    for (const c of vista.comentarios || []) {
+      if (c.deLaCuenta) continue;
+      const u = String(c.usuario || '').toLowerCase();
+      if (revisados.has(u)) suyos.set(u, [...(suyos.get(u) || []), c]);
+    }
+    for (const [u, r] of revisados) {
+      const veredicto = r.datos || r.veredicto === 'no_existe'
+        ? perfilesRevision.evaluarPerfil(u, r.datos, { comentarios: suyos.get(u) || [], publicaciones: publicaciones.get(u) || 0 })
+        : { veredicto: r.veredicto, senales: r.senales };
+      out[u] = { ...veredicto, revisadoAt: r.revisadoAt };
+    }
   } catch (err) {
     console.error('[perfiles] no se pudieron leer las revisiones:', err.message);
   }
@@ -431,10 +448,7 @@ function register(app) {
     if (fallaron === aConsultar.length && aConsultar.length > 0) {
       return res.status(502).json({ error: 'Apify no respondió: no se pudo revisar ningún perfil. Probá de nuevo más tarde.' });
     }
-    const perfiles = {};
-    for (const [u, r] of db.getPerfilesRevisados(plataforma, deFranja.usuarios)) {
-      perfiles[u] = { veredicto: r.veredicto, senales: r.senales, revisadoAt: r.revisadoAt };
-    }
+    const perfiles = perfilesDeVista(plataforma, vista, deFranja.usuarios);
     return res.json({ ...resumen, fallaron, perfiles });
   }));
 
